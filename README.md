@@ -11,19 +11,18 @@ Stripe provisioning is now connected to Customer, Product/Price, Billing Meter, 
 ## Run locally
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv python install 3.11
+uv sync
 cp .env.example .env
-# Add GROQ_API_KEY to .env for uploaded contract extraction.
-uvicorn main:app --reload
+# Add GROQ_API_KEY and STRIPE_SECRET_KEY to .env.
+uv run uvicorn main:app --reload
 ```
 
 Open `http://127.0.0.1:8000`, then choose a PDF or click “review the sample contract”. PDFs are limited to 20 MB and 30 pages. Scanned PDFs are not supported yet. API docs are at `/api/docs`; health is at `/healthz`.
 
 ## Environment
 
-See [.env.example](.env.example). Never commit provider keys or customer contracts. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`, which supports Groq strict JSON Schema output. `STRIPE_SECRET_KEY` must be a test-mode key for provisioning, status refresh, and usage simulation. `BASE_URL` sets public portal links. SMTP is optional; without it, the interface displays an email preview.
+Dependencies are declared in [pyproject.toml](pyproject.toml) and locked in `uv.lock`; `uv sync` creates the project environment. See [.env.example](.env.example). Never commit provider keys or customer contracts. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`, which supports Groq strict JSON Schema output. `STRIPE_SECRET_KEY` must be a test-mode key for provisioning, status refresh, and usage simulation. `BASE_URL` sets public portal links. SMTP is optional; without it, the interface displays an email preview.
 
 ## Project plan
 
