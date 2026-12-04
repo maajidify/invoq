@@ -2,11 +2,11 @@
 
 **Evidence-backed contract-to-billing infrastructure.** Invoq turns commercial terms in enterprise contracts into reviewable Stripe Billing configuration, with deterministic evidence checks and human approval before provisioning.
 
-## Project status
+## Current state
 
-Planning phase. Application implementation has not started.
+The first screen is in place: a minimal contract upload UI with PDF selection and drag-and-drop validation. The upload is currently local to the browser; PDF parsing and Stripe provisioning are planned but not implemented yet.
 
-## Planning document
+## Project plan
 
 See [INVOQ_PLAN.md](INVOQ_PLAN.md) for the product scope, architecture, trust model, API plan, Stripe workflow, demo script, schedule, risks, and acceptance criteria.
 
@@ -16,5 +16,3 @@ See [INVOQ_PLAN.md](INVOQ_PLAN.md) for the product scope, architecture, trust mo
 - Stripe test mode only
 - USD contracts for non-Indian business customers
 - Contract evidence and deterministic checks before any Stripe writes
-
-This repository currently contains the project plan only; it does not contain a working application yet.

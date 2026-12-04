@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f8fa">
+  <title>Invoq</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f8fa;
+      --surface: #ffffff;
+      --ink: #17171b;
+      --muted: #777781;
+      --line: #e5e4e9;
+      --accent: #7655f6;
+      --accent-soft: #f1edff;
+      --danger: #b42318;
+      --shadow: 0 18px 48px rgb(31 25 53 / 6%);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { min-width: 320px; min-height: 100%; }
+
+    body {
+      min-height: 100vh;
+      min-height: 100svh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 32px 22px;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: "DM Sans", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    main {
+      width: min(100%, 680px);
+      margin-top: -2vh;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: "Manrope", sans-serif;
+      font-size: clamp(4.5rem, 15vw, 7.5rem);
+      font-weight: 700;
+      letter-spacing: -0.09em;
+      line-height: 0.96;
+    }
+
+    .description {
+      max-width: 430px;
+      margin: 22px 0 44px 5px;
+      color: var(--muted);
+      font-size: 1.05rem;
+      line-height: 1.65;
+      letter-spacing: -0.015em;
+    }
+
+    .upload-bar {
+      position: relative;
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 17px;
+      width: 100%;
+      min-height: 104px;
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease, background 160ms ease;
+    }
+
+    .upload-bar:hover,
+    .upload-bar.is-over {
+      border-color: #b7a9fb;
+      box-shadow: 0 20px 52px rgb(68 48 130 / 11%);
+      transform: translateY(-1px);
+    }
+
+    .upload-bar.is-over { background: #fcfbff; }
+
+    .upload-bar:focus-visible {
+      outline: 3px solid rgb(118 85 246 / 32%);
+      outline-offset: 4px;
+    }
+
+    .upload-icon {
+      display: grid;
+      width: 48px;
+      height: 48px;
+      place-items: center;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .upload-icon svg { width: 23px; height: 23px; }
+
+    .upload-copy { min-width: 0; }
+
+    .upload-title {
+      display: block;
+      overflow: hidden;
+      font-size: 0.96rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .upload-hint {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 0.83rem;
+      line-height: 1.35;
+    }
+
+    .browse {
+      display: inline-flex;
+      min-height: 40px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 15px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #fff;
+      color: #34333a;
+      font-size: 0.86rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+    }
+
+    .upload-bar:hover .browse,
+    .upload-bar.is-over .browse {
+      border-color: #d2c8ff;
+      background: var(--accent-soft);
+      color: #5738d5;
+    }
+
+    .file-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      clip-path: inset(50%);
+    }
+
+    .file-status {
+      min-height: 22px;
+      margin: 12px 4px 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .file-status:empty { display: none; }
+    .file-status.error { color: var(--danger); }
+
+    @media (max-width: 520px) {
+      body { padding: 24px 18px; }
+      main { margin-top: -1vh; }
+      .description { margin: 18px 0 34px 3px; font-size: 0.98rem; }
+      .upload-bar { grid-template-columns: 42px minmax(0, 1fr); gap: 13px; min-height: 92px; padding: 15px; }
+      .upload-icon { width: 42px; height: 42px; }
+      .browse { grid-column: 2; justify-self: start; min-height: 34px; margin-top: -5px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Invoq</h1>
+    <p class="description">Upload a signed contract. Invoq turns its terms into clear, reviewable billing.</p>
+
+    <button class="upload-bar" id="upload-bar" type="button" aria-describedby="file-status" aria-label="Choose a contract PDF or drop one here">
+      <span class="upload-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15.5v3A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </span>
+      <span class="upload-copy">
+        <span class="upload-title" id="upload-title">Drop your contract here</span>
+        <span class="upload-hint" id="upload-hint">PDF only · up to 20 MB</span>
+      </span>
+      <span class="browse" aria-hidden="true">Choose PDF</span>
+    </button>
+    <input class="file-input" id="file-input" type="file" accept="application/pdf,.pdf" tabindex="-1" aria-label="Choose a PDF contract">
+    <p class="file-status" id="file-status" role="status" aria-live="polite"></p>
+  </main>
+
+  <script>
+    const bar = document.querySelector("#upload-bar");
+    const input = document.querySelector("#file-input");
+    const title = document.querySelector("#upload-title");
+    const hint = document.querySelector("#upload-hint");
+    const status = document.querySelector("#file-status");
+    const maxBytes = 20 * 1024 * 1024;
+
+    function selectFile(file) {
+      if (!file) return;
+      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+      status.classList.remove("error");
+
+      if (!isPdf || file.size > maxBytes) {
+        status.textContent = !isPdf ? "Choose a PDF file to continue." : "This PDF is larger than 20 MB.";
+        status.classList.add("error");
+        input.value = "";
+        return;
+      }
+
+      title.textContent = file.name;
+      hint.textContent = "PDF selected · ready for the next step";
+      status.textContent = `${file.name} · ${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    bar.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => selectFile(input.files[0]));
+    bar.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      bar.classList.add("is-over");
+    });
+    bar.addEventListener("dragleave", (event) => {
+      if (!bar.contains(event.relatedTarget)) bar.classList.remove("is-over");
+    });
+    bar.addEventListener("drop", (event) => {
+      event.preventDefault();
+      bar.classList.remove("is-over");
+      selectFile(event.dataTransfer.files[0]);
+    });
+  </script>
+</body>
+</html>
