@@ -1,12 +1,19 @@
 # Invoq — Product, Architecture, and Hackathon Execution Plan
 
-**Status:** Planning draft — implementation has not started  
+**Status:** Backend milestone 1 implemented — PDF extraction, strict Groq extraction, deterministic trust audit, persistence, sample contract, and review UI. Stripe provisioning remains the next backend milestone and requires the sandbox key.
 **Event:** Make it Count | Stripe × The Product Folks, Chennai Buildathon  
 **Event date:** Saturday, December 5, 2026  
 **Build window:** 10:00 AM–2:00 PM; submission deadline is a hard stop  
 **Demo:** No slides; deployed URL; Stripe test-mode billing and test-card payment
 
 > This document turns the product brief into an executable MVP plan. It records current API constraints, decisions, acceptance criteria, and fallback paths. It is not legal advice and does not replace the contract approver.
+
+## Implementation status (December 4, 2026)
+
+- Implemented: FastAPI app, same-origin static UI, `pdfplumber` page/table extraction, a generated sample contract, strict Groq JSON Schema extraction, Pydantic validation, page-specific citation and numeric grounding, USD/non-India checks, tier/phase validation, SQLite deal persistence, safe error responses, and an explicit server-side approval gate.
+- Implemented: browser upload/sample flow and evidence review with per-line grounding indicators.
+- Pending: Stripe sandbox object creation, usage event and invoice preview flow, invoice email/portal, deployment, and live end-to-end verification. Stripe and Groq credentials have not been configured in the workspace.
+- The approval endpoint currently refuses writes when the Stripe key is missing. Even with a key, it deliberately returns `provisioning_not_ready` until the Stripe integration milestone is built and API behavior is confirmed against the supplied sandbox.
 
 ## 1. Product in one sentence
 

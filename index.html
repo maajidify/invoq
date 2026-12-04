@@ -212,6 +212,42 @@
     .file-status:empty { display: none; }
     .file-status.error { color: var(--error); }
 
+    .review { display: none; margin: 34px auto 0; text-align: left; }
+    .review.visible { display: block; animation: rise 240ms ease both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .review-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .review-head h2 { margin: 0; font: 600 1.12rem "Space Grotesk", sans-serif; letter-spacing: -.04em; }
+    .trust-badge { border-radius: 999px; padding: 7px 11px; background: #e9f7ef; color: #207346; font-size: .72rem; font-weight: 700; letter-spacing: .04em; }
+    .trust-badge.blocked { background: #fff0ee; color: #a12f38; }
+    .review-card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 14px 38px rgb(38 29 83 / 5%); }
+    .deal-summary { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 14px; padding: 20px; background: linear-gradient(110deg, #fff 50%, #f8f6ff); }
+    .summary-label { display: block; color: #827d8d; font-size: .69rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .summary-value { display: block; margin-top: 6px; font-size: .96rem; font-weight: 700; letter-spacing: -.025em; }
+    .term-list { border-top: 1px solid var(--line); }
+    .term-row { display: grid; grid-template-columns: minmax(115px, .7fr) minmax(0, 1.5fr) auto; align-items: start; gap: 14px; padding: 15px 20px; border-top: 1px solid #efedf4; }
+    .term-row:first-child { border-top: 0; }
+    .term-name { font-size: .85rem; font-weight: 700; }
+    .term-detail { color: #5f5b69; font-size: .83rem; line-height: 1.5; }
+    .term-cite { display: block; margin-top: 4px; color: #898493; font-size: .74rem; }
+    .term-state { white-space: nowrap; color: #268053; font-size: .69rem; font-weight: 700; }
+    .term-state.fail { color: var(--error); }
+    .audit-line { padding: 13px 20px; border-top: 1px solid var(--line); background: #fbfaff; color: #6b6675; font-size: .77rem; line-height: 1.5; }
+    .review-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; }
+    .approve { min-height: 44px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--violet); color: #fff; font: 700 .86rem "DM Sans", sans-serif; cursor: pointer; }
+    .approve:disabled { background: #c9c5d5; cursor: not-allowed; }
+    .review-note { color: var(--muted); font-size: .76rem; line-height: 1.5; }
+    .error-box { margin-top: 14px; padding: 12px 14px; border: 1px solid #f0cfcc; border-radius: 10px; background: #fff8f7; color: var(--error); font-size: .84rem; line-height: 1.5; text-align: left; }
+    .sample-link { display: inline-block; margin-top: 14px; color: #70678f; font-size: .79rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; background: none; border: 0; font: inherit; }
+    .sample-link:hover { color: var(--violet-deep); }
+
+    @media (max-width: 560px) {
+      .deal-summary { grid-template-columns: 1fr 1fr; }
+      .term-row { grid-template-columns: 1fr auto; gap: 7px 12px; }
+      .term-detail { grid-row: 2; grid-column: 1 / -1; }
+      .review-actions { align-items: stretch; flex-direction: column; }
+      .approve { width: 100%; }
+    }
+
     @media (max-width: 560px) {
       body { padding: 32px 19px; }
       .brand-mark { width: 36px; height: 36px; margin-bottom: 20px; gap: 2px; }
@@ -256,6 +292,9 @@
       </button>
       <input class="file-input" id="file-input" type="file" accept="application/pdf,.pdf" tabindex="-1" aria-label="Choose a PDF contract">
       <p class="file-status" id="file-status" role="status" aria-live="polite"></p>
+      <button class="sample-link" id="sample-button" type="button">Or review the sample contract</button>
+      <div id="api-error" aria-live="polite"></div>
+      <section class="review" id="review" aria-labelledby="review-title"></section>
     </div>
   </main>
 
@@ -265,39 +304,123 @@
     const title = document.querySelector("#upload-title");
     const hint = document.querySelector("#upload-hint");
     const status = document.querySelector("#file-status");
+    const review = document.querySelector("#review");
+    const errorBox = document.querySelector("#api-error");
+    const sampleButton = document.querySelector("#sample-button");
     const maxBytes = 20 * 1024 * 1024;
+    let selectedFile = null;
+
+    function safeText(value) { return String(value ?? ""); }
+    function money(value) {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
+    }
+    function clearReview() { review.classList.remove("visible"); review.replaceChildren(); errorBox.replaceChildren(); }
+    function setBusy(busy, label = "Reading your contract…") {
+      bar.disabled = busy;
+      sampleButton.disabled = busy;
+      bar.setAttribute("aria-busy", String(busy));
+      if (busy) { status.textContent = label; status.classList.remove("error"); }
+    }
+    function apiMessage(data) { return data?.error?.message || data?.detail?.message || "The contract could not be processed. Please try again."; }
+
+    async function parseContract(file = null, sample = false) {
+      clearReview();
+      setBusy(true, "Extracting pages and checking contract terms…");
+      try {
+        const form = new FormData();
+        if (sample) form.append("sample_id", "sample-a");
+        else form.append("pdf_file", file);
+        const response = await fetch("/api/parse-contract", { method: "POST", body: form, headers: { "Accept": "application/json" } });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(apiMessage(payload));
+        renderReview(payload);
+        status.textContent = `${payload.source_name} · ${payload.page_count} page${payload.page_count === 1 ? "" : "s"} parsed`;
+      } catch (error) {
+        errorBox.className = "error-box";
+        errorBox.textContent = error.message || "Could not reach Invoq. Start the local server and try again.";
+        status.textContent = "The contract was not parsed.";
+        status.classList.add("error");
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function addTerm(container, label, detail, citation, passed) {
+      const row = document.createElement("div"); row.className = "term-row";
+      const name = document.createElement("div"); name.className = "term-name"; name.textContent = label;
+      const body = document.createElement("div"); body.className = "term-detail"; body.textContent = detail;
+      const cite = document.createElement("span"); cite.className = "term-cite"; cite.textContent = citation;
+      body.append(cite);
+      const state = document.createElement("div"); state.className = `term-state${passed ? "" : " fail"}`; state.textContent = passed ? "GROUNDED" : "CHECK";
+      row.append(name, body, state); container.append(row);
+    }
+
+    function renderReview(data) {
+      const spec = data.spec;
+      const allPassed = data.status === "awaiting_approval" && data.audit.every(check => check.status === "pass");
+      review.replaceChildren();
+      const head = document.createElement("div"); head.className = "review-head";
+      const heading = document.createElement("h2"); heading.id = "review-title"; heading.textContent = "Contract review";
+      const badge = document.createElement("span"); badge.className = `trust-badge${allPassed ? "" : " blocked"}`; badge.textContent = allPassed ? "ALL CHECKS PASSED" : "PROVISIONING BLOCKED";
+      head.append(heading, badge);
+      const card = document.createElement("div"); card.className = "review-card";
+      const summary = document.createElement("div"); summary.className = "deal-summary";
+      [["Client", spec.client.name], ["Billing", `${spec.client.currency.toUpperCase()} · ${spec.client.country_iso2}`], ["Payment terms", `Net ${spec.client.payment_terms_days} days`]].forEach(([label, value]) => {
+        const cell = document.createElement("div"); const caption = document.createElement("span"); caption.className = "summary-label"; caption.textContent = label;
+        const val = document.createElement("span"); val.className = "summary-value"; val.textContent = value; cell.append(caption, val); summary.append(cell);
+      });
+      const terms = document.createElement("div"); terms.className = "term-list";
+      const fieldPass = prefix => data.audit.filter(c => (c.field || "").startsWith(prefix)).every(c => c.status === "pass");
+      spec.one_time_fees.forEach(item => addTerm(terms, item.label, `${money(item.amount_usd)} one-time`, `${item.clause_id} · p. ${item.page} · “${item.verbatim_quote}”`, fieldPass(`one_time_fees[${spec.one_time_fees.indexOf(item)}]`)));
+      spec.subscription_phases.forEach(phase => addTerm(terms, phase.label, `${money(phase.monthly_amount_usd)} / month${phase.duration_months ? ` · ${phase.duration_months} months` : " · ongoing"}`, `${phase.clause_id} · p. ${phase.page} · “${phase.verbatim_quote}”`, fieldPass(`subscription_phases[${spec.subscription_phases.indexOf(phase)}]`)));
+      const usage = spec.metered_usage;
+      addTerm(terms, "Metered usage", usage.tiers.map(t => `${money(t.unit_amount_usd)} / ${usage.unit_label}${t.up_to ? ` through ${Number(t.up_to).toLocaleString()} events` : " thereafter"}`).join("; "), `${usage.clause_id} · p. ${usage.page} · “${usage.verbatim_quote}”`, fieldPass("metered_usage"));
+      spec.credit_commitments.forEach((credit, index) => addTerm(terms, credit.label, `${money(credit.amount_usd)} · metered usage`, `${credit.clause_id} · p. ${credit.page} · “${credit.verbatim_quote}”`, fieldPass(`credit_commitments[${index}]`)));
+      const failed = data.audit.filter(check => check.status === "fail");
+      const audit = document.createElement("div"); audit.className = "audit-line";
+      audit.textContent = failed.length ? `${failed.length} trust check${failed.length === 1 ? "" : "s"} need attention: ${failed.map(c => c.message).join(" ")}` : `${data.audit.length} deterministic checks passed. Every displayed price is matched to its quoted source page. Stripe has not been changed.`;
+      card.append(summary, terms, audit);
+      const actions = document.createElement("div"); actions.className = "review-actions";
+      const note = document.createElement("span"); note.className = "review-note"; note.textContent = "Provisioning creates test-mode Stripe billing objects after approval.";
+      const approve = document.createElement("button"); approve.className = "approve"; approve.type = "button"; approve.textContent = "Approve & provision"; approve.disabled = !allPassed;
+      approve.addEventListener("click", () => provision(data.deal_id));
+      actions.append(note, approve);
+      review.append(head, card, actions); review.classList.add("visible");
+    }
+
+    async function provision(dealId) {
+      const button = review.querySelector(".approve");
+      button.disabled = true; button.textContent = "Checking Stripe…";
+      try {
+        const response = await fetch("/api/provision-stripe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deal_id: dealId }) });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(apiMessage(payload));
+        button.textContent = "Provisioned";
+      } catch (error) {
+        errorBox.className = "error-box"; errorBox.textContent = error.message;
+        button.disabled = false; button.textContent = "Approve & provision";
+      }
+    }
 
     function selectFile(file) {
       if (!file) return;
       const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      status.classList.remove("error");
-
+      status.classList.remove("error"); clearReview();
       if (!isPdf || file.size > maxBytes) {
         status.textContent = !isPdf ? "Choose a PDF file to continue." : "This PDF is larger than 20 MB.";
-        status.classList.add("error");
-        input.value = "";
-        return;
+        status.classList.add("error"); input.value = ""; selectedFile = null; return;
       }
-
-      title.textContent = file.name;
-      hint.textContent = "PDF selected · ready for the next step";
+      selectedFile = file; title.textContent = file.name; hint.textContent = "PDF selected · ready to review";
       status.textContent = `${file.name} · ${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+      parseContract(file);
     }
 
     bar.addEventListener("click", () => input.click());
     input.addEventListener("change", () => selectFile(input.files[0]));
-    bar.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      bar.classList.add("is-over");
-    });
-    bar.addEventListener("dragleave", (event) => {
-      if (!bar.contains(event.relatedTarget)) bar.classList.remove("is-over");
-    });
-    bar.addEventListener("drop", (event) => {
-      event.preventDefault();
-      bar.classList.remove("is-over");
-      selectFile(event.dataTransfer.files[0]);
-    });
+    sampleButton.addEventListener("click", () => { selectedFile = null; parseContract(null, true); });
+    bar.addEventListener("dragover", event => { event.preventDefault(); bar.classList.add("is-over"); });
+    bar.addEventListener("dragleave", event => { if (!bar.contains(event.relatedTarget)) bar.classList.remove("is-over"); });
+    bar.addEventListener("drop", event => { event.preventDefault(); bar.classList.remove("is-over"); selectFile(event.dataTransfer.files[0]); });
   </script>
 </body>
 </html>
