@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import io
 import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import unicodedata
+import time
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
@@ -16,6 +21,7 @@ from uuid import uuid4
 
 import pdfplumber
 import pycountry
+import stripe
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -48,6 +54,7 @@ class Client(StrictModel):
     name: str = Field(min_length=2, max_length=160)
     country_iso2: str = Field(min_length=2, max_length=2)
     currency: Literal["usd"]
+    currency_evidence: Evidence
     identity_evidence: Evidence
     payment_terms_days: int = Field(ge=1, le=365)
     payment_terms_evidence: Evidence
@@ -134,9 +141,15 @@ class ProvisionRequest(StrictModel):
     deal_id: str = Field(min_length=12, max_length=80)
 
 
+class UsageRequest(StrictModel):
+    deal_id: str = Field(min_length=12, max_length=80)
+    event_id: str = Field(min_length=12, max_length=90, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
 class ParseRecord(StrictModel):
     deal_id: str
     status: Literal["awaiting_approval", "blocked"]
+    extraction_mode: Literal["sample_fixture", "groq"]
     source_name: str
     source_sha256: str
     page_count: int
@@ -151,14 +164,16 @@ SAMPLE_CLAUSES = [
     "Preamble — This Commercial Schedule is entered into by Acme Robotics Inc. (United States) and Invoq Systems Pvt Ltd.",
     "Section 2.2 — Setup. Client shall pay a one-time onboarding and cluster provisioning fee of $500.00 USD upon execution.",
     "Section 2.3 — Ramp subscription. During the initial three-month ramp period, Client shall pay $300.00 USD per month.",
-    "Section 2.4 — Standard subscription. Commencing in Month 4, the recurring base platform fee shall adjust to $900.00 USD per month.",
+    "Section 2.4 — Standard subscription. Commencing in Month 4 and continuing thereafter, the recurring base platform fee shall adjust to $900.00 USD per month.",
     "Section 3.1 — Metered inference. Usage is billed at $0.05 USD per 100 inference events up to 10,000 events, and $0.02 USD per 100 inference events thereafter.",
     "Section 3.2 — Launch credit. Provider grants Client $150.00 USD in promotional usage credits, applicable to metered usage only.",
     "Section 4.1 — Payment. Payment is due within 7 days via electronic card settlement. All fees are denominated in USD.",
 ]
 
 SAMPLE_SPEC = {
-    "client": {"name": "Acme Robotics Inc.", "country_iso2": "US", "currency": "usd", "identity_evidence": {"clause_id": "Preamble", "page": 1,
+    "client": {"name": "Acme Robotics Inc.", "country_iso2": "US", "currency": "usd", "currency_evidence": {"clause_id": "Section 4.1", "page": 1,
+                   "verbatim_quote": "All fees are denominated in USD."},
+               "identity_evidence": {"clause_id": "Preamble", "page": 1,
                    "verbatim_quote": "This Commercial Schedule is entered into by Acme Robotics Inc. (United States) and Invoq Systems Pvt Ltd."},
                "payment_terms_days": 7, "payment_terms_evidence": {"clause_id": "Section 4.1", "page": 1,
                    "verbatim_quote": "Payment is due within 7 days via electronic card settlement. All fees are denominated in USD."}},
@@ -168,7 +183,7 @@ SAMPLE_SPEC = {
         {"phase_index": 0, "label": "Ramp subscription", "monthly_amount_usd": "300.00", "duration_months": 3, "clause_id": "Section 2.3", "page": 1,
          "verbatim_quote": "During the initial three-month ramp period, Client shall pay $300.00 USD per month."},
         {"phase_index": 1, "label": "Standard subscription", "monthly_amount_usd": "900.00", "duration_months": None, "clause_id": "Section 2.4", "page": 1,
-         "verbatim_quote": "Commencing in Month 4, the recurring base platform fee shall adjust to $900.00 USD per month."}],
+         "verbatim_quote": "Commencing in Month 4 and continuing thereafter, the recurring base platform fee shall adjust to $900.00 USD per month."}],
     "metered_usage": {"event_metric_name": "inference_events", "unit_label": "100 inference events", "billing_scheme": "tiered", "tiered_mode": "graduated",
                       "tiers": [{"up_to": 10000, "unit_amount_usd": "0.05"}, {"up_to": None, "unit_amount_usd": "0.02"}],
                       "clause_id": "Section 3.1", "page": 1,
@@ -275,12 +290,17 @@ def audit_spec(spec: DealSpec, pages: list[PageEvidence]) -> list[AuditCheck]:
     checks.append(AuditCheck(code="cross_border_usd", status="pass" if country_ok and spec.client.currency == "usd" else "fail",
                              field="client.country_iso2", message="USD billing and non-India buyer country verified." if country_ok and spec.client.currency == "usd" else "Demo requires USD billing and a non-India buyer country."))
     evidence_check("client.identity", spec.client.identity_evidence, [])
+    evidence_check("client.currency", spec.client.currency_evidence, [])
+    currency_grounded = "usd" in normalized(spec.client.currency_evidence.verbatim_quote)
+    checks.append(AuditCheck(code="currency_quote_grounding", status="pass" if currency_grounded else "fail", field="client.currency", page=spec.client.currency_evidence.page,
+                             message="USD currency appears in the cited quote." if currency_grounded else "USD currency is absent from the cited quote."))
     evidence_check("client.payment_terms_days", spec.client.payment_terms_evidence, [spec.client.payment_terms_days])
     identity_page_text = page_text.get(spec.client.identity_evidence.page, "")
     country = pycountry.countries.get(alpha_2=spec.client.country_iso2)
     country_names = [] if country is None else [getattr(country, key, "") for key in ("name", "official_name", "common_name")]
     identity_quote = normalized(spec.client.identity_evidence.verbatim_quote)
-    country_mentioned = spec.client.country_iso2.casefold() in identity_quote or any(normalized(name) in identity_quote for name in country_names if name)
+    country_code_mentioned = bool(re.search(rf"\b{re.escape(spec.client.country_iso2.casefold())}\b", identity_quote))
+    country_mentioned = country_code_mentioned or any(normalized(name) in identity_quote for name in country_names if name)
     identity_grounded = normalized(spec.client.name) in identity_page_text and country_mentioned and country is not None and spec.client.country_iso2 != "IN"
     checks.append(AuditCheck(code="buyer_identity_grounding", status="pass" if identity_grounded else "fail", field="client.country_iso2", page=spec.client.identity_evidence.page, message="Buyer identity and supported non-India country are grounded." if identity_grounded else "Buyer identity or supported country could not be verified."))
     if spec.client.currency != "usd":
@@ -292,14 +312,29 @@ def audit_spec(spec: DealSpec, pages: list[PageEvidence]) -> list[AuditCheck]:
         if phase.duration_months is not None:
             vals.append(phase.duration_months)
         evidence_check(f"subscription_phases[{i}]", phase, vals)
+        monthly = bool(re.search(r"\b(per month|monthly)\b|/\s*month", normalized(phase.verbatim_quote)))
+        checks.append(AuditCheck(code="monthly_term_grounding", status="pass" if monthly else "fail", field=f"subscription_phases[{i}]", page=phase.page,
+                                 message="Monthly billing cadence appears in the cited clause." if monthly else "Monthly billing cadence is absent from the cited clause."))
+    terminal_quote = normalized(spec.subscription_phases[-1].verbatim_quote)
+    ongoing = bool(re.search(r"\b(continuing|continues|ongoing|thereafter|indefinite|until terminated)\b", terminal_quote))
+    checks.append(AuditCheck(code="open_ended_grounding", status="pass" if ongoing else "fail", field=f"subscription_phases[{len(spec.subscription_phases)-1}]", page=spec.subscription_phases[-1].page,
+                             message="Open-ended terminal phase is stated in the cited clause." if ongoing else "The terminal phase is marked open-ended without supporting contract wording."))
     usage_values: list[Decimal | int] = []
     for tier in spec.metered_usage.tiers:
         usage_values.append(tier.unit_amount_usd)
         if tier.up_to is not None:
             usage_values.append(tier.up_to)
     evidence_check("metered_usage", spec.metered_usage, usage_values)
+    unit_grounded = normalized(spec.metered_usage.unit_label) in normalized(spec.metered_usage.verbatim_quote)
+    checks.append(AuditCheck(code="usage_unit_grounding", status="pass" if unit_grounded else "fail", field="metered_usage", page=spec.metered_usage.page,
+                             message="The metered billing unit appears in the cited clause." if unit_grounded else "The metered billing unit is absent from the cited clause."))
     for i, credit in enumerate(spec.credit_commitments):
         evidence_check(f"credit_commitments[{i}].amount_usd", credit, [credit.amount_usd])
+        quote = normalized(credit.verbatim_quote)
+        applicable = "metered" in quote and "usage" in quote
+        category_grounded = "promotional" in quote
+        checks.append(AuditCheck(code="credit_scope_grounding", status="pass" if applicable and category_grounded else "fail", field=f"credit_commitments[{i}]", page=credit.page,
+                                 message="Promotional credit scope is grounded to metered usage." if applicable and category_grounded else "Credit category or applicability is not stated in its cited clause."))
 
     # Verify core customer facts in the cited page, while avoiding invented address details.
     client_text = page_text.get(spec.client.payment_terms_evidence.page, "")
@@ -381,6 +416,194 @@ def load_record(deal_id: str) -> dict | None:
     return result
 
 
+def persist_stripe_state(deal_id: str, state: dict, status: str | None = None) -> None:
+    with db_connect() as conn:
+        if status:
+            conn.execute("UPDATE deals SET stripe_json=?, status=? WHERE deal_id=?", (json.dumps(state), status, deal_id))
+        else:
+            conn.execute("UPDATE deals SET stripe_json=? WHERE deal_id=?", (json.dumps(state), deal_id))
+
+
+def stripe_create(resource, params: dict, deal_id: str, operation: str):
+    return resource.create(**params, idempotency_key=f"invoq-{deal_id}-{operation}")
+
+
+def amount_to_cents(amount: Decimal) -> int:
+    cents = amount * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Stripe monetary amounts must be representable in cents.")
+    return int(cents)
+
+
+def meter_unit_size(label: str) -> int:
+    match = re.search(r"\b([\d,]+)\s+[a-zA-Z]+\s+events?\b", label, re.I)
+    if not match:
+        raise ValueError("The usage unit must state a count of events, such as '100 inference events'.")
+    return int(match.group(1).replace(",", ""))
+
+
+def provision_deal(deal_id: str, record: dict) -> dict:
+    key = os.getenv("STRIPE_SECRET_KEY", "")
+    if not (key.startswith("sk_test_") or key.startswith("rk_test_")):
+        raise HTTPException(503, detail={"code": "test_key_required", "message": "Configure a Stripe test-mode secret key (sk_test_ or rk_test_) before provisioning."})
+    spec = DealSpec.model_validate(record["spec"])
+    state = record.get("stripe") or {}
+    if not state.get("portal_token"):
+        state["portal_token"] = secrets.token_urlsafe(32)
+        persist_stripe_state(deal_id, state)
+    stripe.api_key = key
+    metadata = {"deal_id": deal_id, "source_sha256": record["source_sha256"][:32]}
+    try:
+        if not state.get("customer_id"):
+            customer = stripe_create(stripe.Customer, {"name": spec.client.name, "address": {"country": spec.client.country_iso2}, "metadata": metadata}, deal_id, "customer")
+            state["customer_id"] = customer.id
+            persist_stripe_state(deal_id, state, "provisioning")
+
+        if not state.get("base_product_id"):
+            product = stripe_create(stripe.Product, {"name": "Invoq contract platform", "metadata": metadata}, deal_id, "base-product")
+            state["base_product_id"] = product.id
+            persist_stripe_state(deal_id, state)
+        phase_prices = state.setdefault("phase_price_ids", [])
+        for idx, phase in enumerate(spec.subscription_phases):
+            if len(phase_prices) > idx:
+                continue
+            price = stripe_create(stripe.Price, {"product": state["base_product_id"], "currency": "usd",
+                "unit_amount": amount_to_cents(phase.monthly_amount_usd), "recurring": {"interval": "month"},
+                "nickname": phase.label, "metadata": {**metadata, "clause_id": phase.clause_id}}, deal_id, f"phase-price-{idx}")
+            phase_prices.append(price.id)
+            persist_stripe_state(deal_id, state)
+
+        if not state.get("meter_id"):
+            event_name = f"invoq_{spec.metered_usage.event_metric_name}"[:100]
+            meter = stripe_create(stripe.billing.Meter, {"display_name": f"{spec.metered_usage.event_metric_name} usage",
+                "event_name": event_name, "default_aggregation": {"formula": "sum"},
+                "customer_mapping": {"type": "by_id", "event_payload_key": "stripe_customer_id"},
+                "value_settings": {"event_payload_key": "value"}}, deal_id, "meter")
+            state["meter_id"] = meter.id
+            state["meter_event_name"] = event_name
+            persist_stripe_state(deal_id, state)
+
+        if not state.get("metered_product_id"):
+            product = stripe_create(stripe.Product, {"name": f"{spec.metered_usage.event_metric_name} usage", "metadata": metadata}, deal_id, "metered-product")
+            state["metered_product_id"] = product.id
+            persist_stripe_state(deal_id, state)
+
+        if not state.get("metered_price_id"):
+            unit_size = meter_unit_size(spec.metered_usage.unit_label)
+            tiers = []
+            for tier in spec.metered_usage.tiers:
+                if tier.up_to is not None and tier.up_to % unit_size:
+                    raise ValueError("A usage tier threshold must align with the stated billing unit.")
+                rate_in_minor_units = tier.unit_amount_usd * 100
+                tiers.append({"up_to": tier.up_to // unit_size if tier.up_to is not None else "inf",
+                              "unit_amount_decimal": format(rate_in_minor_units, "f")})
+            price = stripe_create(stripe.Price, {"product": state["metered_product_id"], "currency": "usd",
+                "billing_scheme": "tiered", "tiers_mode": "graduated", "tiers": tiers,
+                "recurring": {"interval": "month", "usage_type": "metered", "meter": state["meter_id"]},
+                "metadata": metadata}, deal_id, "metered-price")
+            state["metered_price_id"] = price.id
+            persist_stripe_state(deal_id, state)
+
+        if not state.get("schedule_id"):
+            phases = []
+            for idx, phase in enumerate(spec.subscription_phases):
+                item_list = [{"price": phase_prices[idx], "quantity": 1}]
+                item_list.append({"price": state["metered_price_id"]})
+                phase_data = {"items": item_list, "proration_behavior": "none",
+                              "metadata": {"clause_id": phase.clause_id}}
+                if phase.duration_months is not None:
+                    phase_data["duration"] = {"interval": "month", "interval_count": phase.duration_months}
+                phases.append(phase_data)
+            schedule = stripe_create(stripe.SubscriptionSchedule, {"customer": state["customer_id"], "start_date": "now",
+                "end_behavior": "release", "phases": phases, "metadata": metadata}, deal_id, "schedule")
+            state["schedule_id"] = schedule.id
+            state["subscription_id"] = schedule.subscription
+            persist_stripe_state(deal_id, state)
+
+        grant_ids = state.setdefault("credit_grant_ids", [])
+        for idx, credit in enumerate(spec.credit_commitments):
+            if len(grant_ids) > idx:
+                continue
+            grant = stripe_create(stripe.billing.CreditGrant, {"customer": state["customer_id"],
+                "category": credit.category, "amount": {"type": "monetary", "monetary": {"value": amount_to_cents(credit.amount_usd), "currency": "usd"}},
+                "applicability_config": {"scope": {"prices": [{"id": state["metered_price_id"]}]}},
+                "name": credit.label, "metadata": {**metadata, "clause_id": credit.clause_id}}, deal_id, f"credit-grant-{idx}")
+            grant_ids.append(grant.id)
+            persist_stripe_state(deal_id, state)
+
+        if not state.get("setup_invoice_id"):
+            for idx, fee in enumerate(spec.one_time_fees):
+                stripe_create(stripe.InvoiceItem, {"customer": state["customer_id"], "amount": amount_to_cents(fee.amount_usd),
+                    "currency": "usd", "description": f"{fee.label} [{fee.clause_id}: {fee.verbatim_quote[:250]}]",
+                    "metadata": {**metadata, "clause_id": fee.clause_id}}, deal_id, f"invoice-item-{idx}")
+            invoice = stripe_create(stripe.Invoice, {"customer": state["customer_id"], "collection_method": "send_invoice",
+                "days_until_due": spec.client.payment_terms_days, "auto_advance": False, "metadata": metadata}, deal_id, "setup-invoice")
+            invoice = stripe.Invoice.finalize_invoice(invoice.id, idempotency_key=f"invoq-{deal_id}-finalize-invoice")
+            state["setup_invoice_id"] = invoice.id
+            state["hosted_invoice_url"] = invoice.hosted_invoice_url
+            state["invoice_status"] = invoice.status
+            persist_stripe_state(deal_id, state)
+        persist_stripe_state(deal_id, state, "provisioned")
+        state["portal_url"] = f"{os.getenv('BASE_URL', 'http://127.0.0.1:8000').rstrip('/')}/portal/{state['portal_token']}"
+        persist_stripe_state(deal_id, state)
+        return state
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        persist_stripe_state(deal_id, state, "provisioning_failed")
+        raise HTTPException(422, detail={"code": "invalid_billing_mapping", "message": str(exc)})
+    except stripe.StripeError:
+        persist_stripe_state(deal_id, state, "provisioning_failed")
+        raise HTTPException(502, detail={"code": "stripe_request_failed", "message": "Stripe could not complete provisioning. Successful object IDs have been saved so the operation can be retried safely."})
+    except Exception:
+        persist_stripe_state(deal_id, state, "provisioning_failed")
+        raise HTTPException(502, detail={"code": "provisioning_failed", "message": "Provisioning stopped unexpectedly. Successful object IDs have been saved for review."})
+
+
+def simulate_usage_event(request: UsageRequest, record: dict) -> dict:
+    key = os.getenv("STRIPE_SECRET_KEY", "")
+    if not (key.startswith("sk_test_") or key.startswith("rk_test_")):
+        raise HTTPException(503, detail={"code": "test_key_required", "message": "Configure a Stripe test-mode secret key before sending usage."})
+    state = record.get("stripe") or {}
+    if not state.get("meter_id") or not state.get("subscription_id"):
+        raise HTTPException(409, detail={"code": "deal_not_provisioned", "message": "Provision this deal before simulating usage."})
+    spec = DealSpec.model_validate(record["spec"])
+    unit_size = meter_unit_size(spec.metered_usage.unit_label)
+    if 500 % unit_size:
+        raise HTTPException(422, detail={"code": "usage_unit_mismatch", "message": "The 500-event demo increment does not align with the contract billing unit."})
+    value = 500 // unit_size
+    stripe.api_key = key
+    try:
+        event = stripe.billing.MeterEvent.create(
+            event_name=state["meter_event_name"],
+            payload={"stripe_customer_id": state["customer_id"], "value": str(value)},
+            identifier=f"invoq-{request.event_id}", timestamp=int(time.time()),
+        )
+        event_ref = getattr(event, "id", None) or getattr(event, "identifier", None) or request.event_id
+        event_ids = state.setdefault("meter_event_ids", [])
+        if event_ref not in event_ids:
+            event_ids.append(event_ref)
+            persist_stripe_state(request.deal_id, state)
+        try:
+            preview = stripe.Invoice.create_preview(customer=state["customer_id"], subscription=state["subscription_id"])
+            total_cents = getattr(preview, "total", None)
+            line_data = getattr(getattr(preview, "lines", None), "data", []) or []
+            credit_cents = sum(int((entry.get("amount") if isinstance(entry, dict) else getattr(entry, "amount", None)) or 0)
+                               for line in line_data
+                               for entry in (line.get("pretax_credit_amounts", []) if isinstance(line, dict) else getattr(line, "pretax_credit_amounts", []) or []))
+            preview_data = {"id": preview.id, "status": "preview", "total_usd": str(Decimal(total_cents) / 100) if total_cents is not None else None,
+                            "credits_expected_usd": str(Decimal(credit_cents) / 100),
+                            "message": "Stripe upcoming invoice preview; not a finalized or payable invoice."}
+        except stripe.StripeError:
+            preview_data = {"status": "unavailable", "total_usd": None, "credits_expected_usd": None,
+                            "message": "Stripe accepted the usage event, but the invoice preview is not available yet."}
+        return {"event_id": event_ref, "event_name": state["meter_event_name"], "events_reported": 500,
+                "meter_quantity": value, "expected_charge_usd": str(sum((t.unit_amount_usd for t in spec.metered_usage.tiers[:1]), Decimal("0")) * Decimal(value)),
+                "preview": preview_data}
+    except stripe.StripeError:
+        raise HTTPException(502, detail={"code": "stripe_usage_failed", "message": "Stripe did not confirm the usage event or upcoming invoice preview."})
+
+
 def make_sample_pdf() -> bytes:
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=18)
@@ -450,11 +673,13 @@ async def parse_contract(pdf_file: UploadFile | None = File(default=None), sampl
     pages, canonical = await run_in_threadpool(extract_pdf, content)
     if sample_id:
         spec = DealSpec.model_validate(SAMPLE_SPEC)
+        extraction_mode = "sample_fixture"
     else:
         spec = await run_in_threadpool(extract_spec_with_groq, canonical)
+        extraction_mode = "groq"
     audit = audit_spec(spec, pages)
     status = "awaiting_approval" if all(check.status == "pass" for check in audit) else "blocked"
-    record = ParseRecord(deal_id=secrets.token_urlsafe(18), status=status, source_name=source_name,
+    record = ParseRecord(deal_id=secrets.token_urlsafe(18), status=status, extraction_mode=extraction_mode, source_name=source_name,
                          source_sha256=hashlib.sha256(content).hexdigest(), page_count=len(pages), spec=spec,
                          audit=audit, pages=pages, created_at=now_iso())
     await run_in_threadpool(save_record, record)
@@ -476,13 +701,140 @@ def provision_stripe(request: ProvisionRequest):
     record = load_record(deal_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
-    if record["status"] not in {"awaiting_approval", "approved"} or any(c["status"] != "pass" for c in record["audit"]):
+    if record["status"] not in {"awaiting_approval", "approved", "provisioning_failed"} or any(c["status"] != "pass" for c in record["audit"]):
         raise HTTPException(409, detail={"code": "trust_gate_blocked", "message": "This deal has not passed every server-side trust check."})
     if not os.getenv("STRIPE_SECRET_KEY"):
         raise HTTPException(503, detail={"code": "stripe_not_configured", "message": "Stripe sandbox provisioning is unavailable until STRIPE_SECRET_KEY is configured."})
     with db_connect() as conn:
         conn.execute("UPDATE deals SET status=?, approved_at=COALESCE(approved_at, ?) WHERE deal_id=?", ("approved", now_iso(), deal_id))
-    raise HTTPException(501, detail={"code": "provisioning_not_ready", "message": "Stripe provisioning is not enabled in this backend build yet."})
+    state = provision_deal(deal_id, record)
+    return {"deal_id": deal_id, "status": "provisioned", "stripe": state}
+
+
+@app.post("/api/simulate-usage")
+def simulate_usage(request: UsageRequest):
+    record = load_record(request.deal_id)
+    if record is None:
+        raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
+    if record["status"] != "provisioned":
+        raise HTTPException(409, detail={"code": "deal_not_provisioned", "message": "Provision this deal before simulating usage."})
+    return simulate_usage_event(request, record)
+
+
+@app.get("/api/deal/{deal_id}/billing")
+def get_billing_status(deal_id: str):
+    record = load_record(deal_id)
+    if record is None:
+        raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
+    state = record.get("stripe") or {}
+    if not state.get("setup_invoice_id"):
+        raise HTTPException(409, detail={"code": "invoice_not_ready", "message": "This deal does not have a Stripe invoice yet."})
+    key = os.getenv("STRIPE_SECRET_KEY", "")
+    if not (key.startswith("sk_test_") or key.startswith("rk_test_")):
+        raise HTTPException(503, detail={"code": "test_key_required", "message": "Configure a Stripe test-mode secret key to refresh billing status."})
+    stripe.api_key = key
+    try:
+        invoice = stripe.Invoice.retrieve(state["setup_invoice_id"])
+        state["invoice_status"] = invoice.status
+        persist_stripe_state(deal_id, state)
+        return {"deal_id": deal_id, "invoice_id": invoice.id, "status": invoice.status,
+                "paid": invoice.status == "paid", "hosted_invoice_url": invoice.hosted_invoice_url,
+                "amount_due_usd": str(Decimal(invoice.amount_due or 0) / 100)}
+    except stripe.StripeError:
+        raise HTTPException(502, detail={"code": "stripe_status_failed", "message": "Stripe invoice status could not be refreshed."})
+
+
+class EmailRequest(StrictModel):
+    deal_id: str = Field(min_length=12, max_length=80)
+    recipient: str = Field(min_length=5, max_length=254)
+
+    @field_validator("recipient")
+    @classmethod
+    def validate_recipient(cls, value: str) -> str:
+        if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", value):
+            raise ValueError("Enter a valid recipient email address.")
+        return value
+
+
+def invoice_email_content(record: dict) -> tuple[str, str]:
+    state = record.get("stripe") or {}
+    spec = DealSpec.model_validate(record["spec"])
+    base_url = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    portal_url = state.get("portal_url") or f"{base_url}/portal/{state.get('portal_token', '')}"
+    invoice_url = state.get("hosted_invoice_url") or ""
+    fee_total = sum((fee.amount_usd for fee in spec.one_time_fees), Decimal("0"))
+    safe_name = html.escape(spec.client.name)
+    invoice_link = f'<p><a href="{html.escape(invoice_url, quote=True)}">View and pay the Stripe invoice</a></p>' if invoice_url else ""
+    html_body = f"""<div style="font-family:Arial,sans-serif;color:#211d31;max-width:560px;margin:auto">
+      <p style="color:#6953d7;font-weight:bold;letter-spacing:.12em">INVOQ · BILLING</p>
+      <h1 style="font-size:24px">Invoice for {safe_name}</h1>
+      <p>Your contract setup invoice is ready. Amount due: <strong>${fee_total:.2f} USD</strong>, due in {spec.client.payment_terms_days} days.</p>
+      {invoice_link}<p><a href="{html.escape(portal_url, quote=True)}">Open your live billing portal</a></p>
+      <p style="color:#777">The invoice and billing terms reflect the contract clauses reviewed by the vendor.</p>
+    </div>"""
+    text_body = f"Invoice for {spec.client.name}\nAmount due: ${fee_total:.2f} USD\nDue in {spec.client.payment_terms_days} days\nInvoice: {invoice_url}\nBilling portal: {portal_url}\n"
+    return html_body, text_body
+
+
+@app.post("/api/send-invoice-email")
+def send_invoice_email(request: EmailRequest):
+    record = load_record(request.deal_id)
+    if record is None:
+        raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
+    if record["status"] != "provisioned" or not (record.get("stripe") or {}).get("setup_invoice_id"):
+        raise HTTPException(409, detail={"code": "invoice_not_ready", "message": "Provision and finalize the setup invoice before sending it."})
+    html_body, text_body = invoice_email_content(record)
+    if not os.getenv("SMTP_HOST"):
+        return {"sent": False, "mode": "preview", "recipient": request.recipient, "subject": "Your Invoq contract invoice", "html": html_body, "text": text_body}
+    try:
+        message = EmailMessage()
+        message["Subject"] = "Your Invoq contract invoice"
+        message["From"] = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "billing@invoq.local"))
+        message["To"] = request.recipient
+        message.set_content(text_body)
+        message.add_alternative(html_body, subtype="html")
+        with smtplib.SMTP(os.getenv("SMTP_HOST"), int(os.getenv("SMTP_PORT", "587")), timeout=12) as server:
+            server.starttls(context=ssl.create_default_context())
+            if os.getenv("SMTP_USER"):
+                server.login(os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", ""))
+            server.send_message(message)
+        return {"sent": True, "mode": "smtp", "recipient": request.recipient, "subject": message["Subject"]}
+    except Exception:
+        raise HTTPException(502, detail={"code": "email_delivery_failed", "message": "Email could not be delivered. The finalized Stripe invoice remains available."})
+
+
+@app.get("/portal/{portal_token}")
+def client_portal(portal_token: str):
+    if len(portal_token) < 32 or len(portal_token) > 100:
+        raise HTTPException(404, detail={"code": "portal_not_found", "message": "This billing portal link is invalid or expired."})
+    with db_connect() as conn:
+        rows = conn.execute("SELECT * FROM deals WHERE stripe_json IS NOT NULL").fetchall()
+    row = next((item for item in rows if secrets.compare_digest((json.loads(item["stripe_json"]) or {}).get("portal_token", ""), portal_token)), None)
+    if row is None:
+        raise HTTPException(404, detail={"code": "portal_not_found", "message": "This billing portal link is invalid or expired."})
+    record = load_record(row["deal_id"])
+    state = record.get("stripe") or {}
+    try:
+        key = os.getenv("STRIPE_SECRET_KEY", "")
+        if state.get("setup_invoice_id") and key.startswith(("sk_test_", "rk_test_")):
+            stripe.api_key = key
+            invoice = stripe.Invoice.retrieve(state["setup_invoice_id"])
+            state["invoice_status"] = invoice.status
+            state["hosted_invoice_url"] = invoice.hosted_invoice_url
+            persist_stripe_state(record["deal_id"], state)
+    except stripe.StripeError:
+        pass
+    spec = DealSpec.model_validate(record["spec"])
+    safe_name = html.escape(spec.client.name)
+    safe_status = html.escape(str(state.get("invoice_status", "unknown")).upper())
+    invoice_link = f'<a href="{html.escape(state["hosted_invoice_url"], quote=True)}">View Stripe invoice</a>' if state.get("hosted_invoice_url") else ""
+    fee_total = sum((fee.amount_usd for fee in spec.one_time_fees), Decimal("0"))
+    page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoq billing portal</title>
+    <body style="margin:0;background:#f7f6fb;color:#1b1924;font:16px Arial,sans-serif"><main style="max-width:620px;margin:12vh auto;padding:24px">
+    <p style="color:#684fe2;font-weight:bold;letter-spacing:.15em">INVOQ · CLIENT PORTAL</p><section style="padding:30px;background:#fff;border:1px solid #e3e0ed;border-radius:16px">
+    <h1 style="margin-top:0">Billing for {safe_name}</h1><p>Invoice status: <strong>{safe_status}</strong></p><p>Payment terms: Net {spec.client.payment_terms_days} days</p>
+    <p>Setup invoice: ${fee_total:.2f} USD</p>{invoice_link}</section></main></body></html>"""
+    return Response(page, media_type="text/html")
 
 
 @app.exception_handler(HTTPException)

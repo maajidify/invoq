@@ -236,6 +236,12 @@
     .approve { min-height: 44px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--violet); color: #fff; font: 700 .86rem "DM Sans", sans-serif; cursor: pointer; }
     .approve:disabled { background: #c9c5d5; cursor: not-allowed; }
     .review-note { color: var(--muted); font-size: .76rem; line-height: 1.5; }
+    .success-box { margin-top: 14px; padding: 14px; border: 1px solid #d9d1fb; border-radius: 10px; background: #faf9ff; color: #4f437f; font-size: .83rem; line-height: 1.6; text-align: left; }
+    .success-box a { color: var(--violet-deep); font-weight: 700; }
+    .email-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .email-row input { min-width: 180px; flex: 1; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font: .82rem "DM Sans", sans-serif; }
+    .email-preview { width: 100%; height: 220px; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    .usage-button { min-height: 38px; margin-top: 8px; padding: 0 12px; border: 1px solid #c9c1e4; border-radius: 8px; background: #fff; color: var(--ink); font: 700 .8rem "DM Sans", sans-serif; cursor: pointer; }
     .error-box { margin-top: 14px; padding: 12px 14px; border: 1px solid #f0cfcc; border-radius: 10px; background: #fff8f7; color: var(--error); font-size: .84rem; line-height: 1.5; text-align: left; }
     .sample-link { display: inline-block; margin-top: 14px; color: #70678f; font-size: .79rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; background: none; border: 0; font: inherit; }
     .sample-link:hover { color: var(--violet-deep); }
@@ -378,7 +384,7 @@
       spec.credit_commitments.forEach((credit, index) => addTerm(terms, credit.label, `${money(credit.amount_usd)} · metered usage`, `${credit.clause_id} · p. ${credit.page} · “${credit.verbatim_quote}”`, fieldPass(`credit_commitments[${index}]`)));
       const failed = data.audit.filter(check => check.status === "fail");
       const audit = document.createElement("div"); audit.className = "audit-line";
-      audit.textContent = failed.length ? `${failed.length} trust check${failed.length === 1 ? "" : "s"} need attention: ${failed.map(c => c.message).join(" ")}` : `${data.audit.length} deterministic checks passed. Every displayed price is matched to its quoted source page. Stripe has not been changed.`;
+      audit.textContent = `${data.extraction_mode === "sample_fixture" ? "Known sample extraction" : "Groq structured extraction"} · ` + (failed.length ? `${failed.length} trust check${failed.length === 1 ? "" : "s"} need attention: ${failed.map(c => c.message).join(" ")}` : `${data.audit.length} deterministic checks passed. Every displayed price is matched to its quoted source page. Stripe has not been changed.`);
       card.append(summary, terms, audit);
       const actions = document.createElement("div"); actions.className = "review-actions";
       const note = document.createElement("span"); note.className = "review-note"; note.textContent = "Provisioning creates test-mode Stripe billing objects after approval.";
@@ -396,9 +402,72 @@
         const payload = await response.json();
         if (!response.ok) throw new Error(apiMessage(payload));
         button.textContent = "Provisioned";
+        const result = document.createElement("div"); result.className = "success-box";
+        const ids = document.createElement("div");
+        ids.textContent = `Stripe test objects created · Customer ${payload.stripe.customer_id} · Schedule ${payload.stripe.schedule_id} · Meter ${payload.stripe.meter_id} · Credit ${payload.stripe.credit_grant_ids?.join(", ") || "none"} · Invoice ${payload.stripe.setup_invoice_id}`;
+        result.append(ids);
+        if (payload.stripe.hosted_invoice_url) {
+          const link = document.createElement("a"); link.href = payload.stripe.hosted_invoice_url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Open hosted invoice"; result.append(document.createElement("br"), link);
+        }
+        if (payload.stripe.portal_url) {
+          const portal = document.createElement("a"); portal.href = payload.stripe.portal_url; portal.target = "_blank"; portal.rel = "noopener noreferrer"; portal.textContent = "Open client portal"; result.append(document.createTextNode(" · "), portal);
+        }
+        const emailRow = document.createElement("div"); emailRow.className = "email-row";
+        const recipient = document.createElement("input"); recipient.type = "email"; recipient.placeholder = "client@example.com"; recipient.setAttribute("aria-label", "Client email address");
+        const emailButton = document.createElement("button"); emailButton.className = "usage-button"; emailButton.type = "button"; emailButton.textContent = "Send invoice email";
+        emailButton.addEventListener("click", () => sendInvoiceEmail(dealId, recipient, result, emailButton)); emailRow.append(recipient, emailButton); result.append(emailRow);
+        const paymentButton = document.createElement("button"); paymentButton.className = "usage-button"; paymentButton.type = "button"; paymentButton.textContent = "Refresh payment status";
+        paymentButton.addEventListener("click", () => refreshPayment(dealId, result, paymentButton)); result.append(document.createElement("br"), paymentButton);
+        const usageButton = document.createElement("button"); usageButton.className = "usage-button"; usageButton.type = "button"; usageButton.textContent = "Simulate +500 events";
+        usageButton.addEventListener("click", () => simulateUsage(dealId, result, usageButton)); result.append(document.createElement("br"), usageButton);
+        review.append(result);
       } catch (error) {
         errorBox.className = "error-box"; errorBox.textContent = error.message;
         button.disabled = false; button.textContent = "Approve & provision";
+      }
+    }
+
+
+
+
+    async function sendInvoiceEmail(dealId, recipient, result, button) {
+      button.disabled = true; button.textContent = "Preparing email…";
+      try {
+        const response = await fetch("/api/send-invoice-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deal_id: dealId, recipient: recipient.value }) });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(apiMessage(payload));
+        const line = document.createElement("p"); line.textContent = payload.sent ? `Invoice email sent to ${payload.recipient}.` : `Preview ready for ${payload.recipient}; SMTP is not configured.`; result.append(line);
+        if (payload.html) {
+          const preview = document.createElement("iframe"); preview.className = "email-preview"; preview.title = "Invoice email preview"; preview.setAttribute("sandbox", ""); preview.srcdoc = payload.html; result.append(preview);
+        }
+        button.textContent = payload.sent ? "Email sent" : "Preview ready"; button.disabled = false;
+      } catch (error) { const line = document.createElement("p"); line.textContent = error.message; result.append(line); button.textContent = "Retry email"; button.disabled = false; }
+    }
+
+    async function refreshPayment(dealId, result, button) {
+      button.disabled = true; button.textContent = "Refreshing…";
+      try {
+        const response = await fetch(`/api/deal/${encodeURIComponent(dealId)}/billing`);
+        const payload = await response.json();
+        if (!response.ok) throw new Error(apiMessage(payload));
+        const line = document.createElement("p"); line.textContent = `Stripe invoice status: ${payload.status.toUpperCase()} · Amount due ${money(payload.amount_due_usd)}`; result.append(line);
+        button.textContent = payload.paid ? "Invoice paid" : "Refresh payment status";
+      } catch (error) {
+        const line = document.createElement("p"); line.textContent = error.message; result.append(line); button.textContent = "Retry payment refresh"; button.disabled = false;
+      }
+    }
+
+    async function simulateUsage(dealId, result, button) {
+      button.disabled = true; button.textContent = "Sending usage…";
+      try {
+        const response = await fetch("/api/simulate-usage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deal_id: dealId, event_id: crypto.randomUUID().replaceAll("-", "") }) });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(apiMessage(payload));
+        const line = document.createElement("p");
+        line.textContent = `Stripe confirmed ${payload.events_reported} events (meter quantity ${payload.meter_quantity}). Contract-rate estimate: ${money(payload.expected_charge_usd)}. Upcoming invoice preview: ${payload.preview.total_usd ? money(payload.preview.total_usd) : "pending"}. Expected credit application in preview: ${payload.preview.credits_expected_usd != null ? money(payload.preview.credits_expected_usd) : "not available yet"}. Preview is not a finalized invoice or confirmed credit burn.`;
+        result.append(line); button.textContent = "Usage sent";
+      } catch (error) {
+        const line = document.createElement("p"); line.textContent = error.message; result.append(line); button.disabled = false; button.textContent = "Retry +500 events";
       }
     }
 

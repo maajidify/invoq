@@ -1,6 +1,6 @@
 # Invoq — Product, Architecture, and Hackathon Execution Plan
 
-**Status:** Backend milestone 1 implemented — PDF extraction, strict Groq extraction, deterministic trust audit, persistence, sample contract, and review UI. Stripe provisioning remains the next backend milestone and requires the sandbox key.
+**Status:** Core backend and billing pipeline implemented: PDF extraction, Groq extraction, trust audit, Stripe sandbox provisioning, usage preview, optional email, and tokenized portal. Live sandbox validation requires configured credentials.
 **Event:** Make it Count | Stripe × The Product Folks, Chennai Buildathon  
 **Event date:** Saturday, December 5, 2026  
 **Build window:** 10:00 AM–2:00 PM; submission deadline is a hard stop  
@@ -11,9 +11,9 @@
 ## Implementation status (December 4, 2026)
 
 - Implemented: FastAPI app, same-origin static UI, `pdfplumber` page/table extraction, a generated sample contract, strict Groq JSON Schema extraction, Pydantic validation, page-specific citation and numeric grounding, USD/non-India checks, tier/phase validation, SQLite deal persistence, safe error responses, and an explicit server-side approval gate.
-- Implemented: browser upload/sample flow and evidence review with per-line grounding indicators.
-- Pending: Stripe sandbox object creation, usage event and invoice preview flow, invoice email/portal, deployment, and live end-to-end verification. Stripe and Groq credentials have not been configured in the workspace.
-- The approval endpoint currently refuses writes when the Stripe key is missing. Even with a key, it deliberately returns `provisioning_not_ready` until the Stripe integration milestone is built and API behavior is confirmed against the supplied sandbox.
+- Implemented: browser upload/sample flow, evidence review, approval, provisioning results, invoice payment refresh, usage simulation, email preview/send, and client portal.
+- Pending: deployment and live end-to-end verification. Stripe and Groq credentials have not been configured in the workspace.
+- The approval endpoint refuses writes without a test-mode key and a clean persisted audit. Stripe resources are created with per-operation idempotency keys and persisted for retries; API-version and account capability behavior still needs live sandbox verification.
 
 ## 1. Product in one sentence
 
