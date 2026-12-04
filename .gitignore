@@ -8,3 +8,6 @@ invoq.db
 invoq.db-shm
 invoq.db-wal
 .DS_Store
+
+node_modules/
+.wrangler/

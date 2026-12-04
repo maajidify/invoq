@@ -1,0 +1,8 @@
+{
+  "name": "invoq",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "containers": [{ "class_name": "InvoqApi", "image": "./Dockerfile", "max_instances": 1 }],
+  "durable_objects": { "bindings": [{ "name": "API", "class_name": "InvoqApi" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InvoqApi"] }]
+}
