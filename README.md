@@ -1,35 +1,119 @@
-# Invoq
+<div align="center">
+  <img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,13,14&height=190&section=header&text=Invoq&fontSize=58&fontColor=ffffff&fontAlignY=38&desc=Contract%20terms%2C%20verified%20before%20they%20become%20billing.&descAlignY=60&descSize=16" alt="Invoq — Contract terms, verified before they become billing" width="100%" />
 
-**Evidence-backed contract-to-billing infrastructure.** Invoq turns commercial terms in enterprise contracts into reviewable Stripe Billing configuration, with deterministic evidence checks and human approval before provisioning.
+  ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+  ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+  ![uv](https://img.shields.io/badge/packages-uv-DE5FE9?style=flat-square)
+  ![Stripe test mode](https://img.shields.io/badge/Stripe-test%20mode-635BFF?style=flat-square&logo=stripe&logoColor=white)
+</div>
 
-## Backend status
+Invoq turns commercial terms in an enterprise contract into a reviewable Stripe Billing setup. It extracts cited terms, checks each value against the source PDF, and requires human approval before creating Stripe objects.
 
-The FastAPI service now serves the app, accepts PDF uploads, extracts page-aware text and tables with `pdfplumber`, runs strict Groq structured extraction, audits citations and values against the cited page, and stores the review record in SQLite. The built-in sample runs through PDF extraction and the same audit checks using a clearly labeled, known sample extraction, so it works without a Groq key. The UI renders the terms, source citations, and trust result.
+> Built for Indian SaaS and services teams billing enterprise customers abroad in USD.
 
-Stripe provisioning is now connected to Customer, Product/Price, Billing Meter, Subscription Schedule, Credit Grant, and finalized setup Invoice creation. It only accepts test-mode keys, re-reads the saved audit, persists object IDs as each call succeeds, and uses deterministic idempotency keys for safe retries. The fixed usage action sends a meter event and requests an upcoming invoice preview; the UI labels that preview as an estimate and does not claim it proves credit consumption. Groq requires a configured API key for uploaded contracts.
+## What it does
 
-## Run locally
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Read the contract</strong><br />
+      Extract page-aware text and tables from PDFs, then produce a structured proposal with Groq.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Check the evidence</strong><br />
+      Verify quotes, values, currency, buyer country, phase durations, and usage tiers before approval.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Provision Stripe Billing</strong><br />
+      Create test-mode customers, prices, a usage meter, a subscription schedule, credits, and a setup invoice.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Hand off to the client</strong><br />
+      Share the hosted invoice and read-only portal, refresh payment status, and simulate metered usage.
+    </td>
+  </tr>
+</table>
+
+## How the pipeline works
+
+```mermaid
+graph LR
+    A[PDF upload or sample] --> B[FastAPI intake]
+    B --> C[pdfplumber pages and tables]
+    C --> D{Source}
+    D -->|Uploaded PDF| E[Groq structured extraction]
+    D -->|Known sample| F[Sample extraction]
+    E --> G[Pydantic schema]
+    F --> G
+    G --> H[Deterministic evidence audit]
+    H --> I[(SQLite deal record)]
+    H -->|All checks pass + approval| J[Stripe Billing test mode]
+    J --> K[Invoice, portal, usage preview]
+```
+
+The model proposes contract terms; deterministic Python validates and compiles them. A passing audit is required server-side, so browser state alone cannot unlock provisioning.
+
+## Quick start
+
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv python install 3.11
 uv sync
 cp .env.example .env
-# Add GROQ_API_KEY and STRIPE_SECRET_KEY to .env.
 uv run uvicorn main:app --reload
 ```
 
-Open `http://127.0.0.1:8000`, then choose a PDF or click “review the sample contract”. PDFs are limited to 20 MB and 30 pages. Scanned PDFs are not supported yet. API docs are at `/api/docs`; health is at `/healthz`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `GROQ_API_KEY`.
 
-## Environment
+Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
 
-Dependencies are declared in [pyproject.toml](pyproject.toml) and locked in `uv.lock`; `uv sync` creates the project environment. See [.env.example](.env.example). Never commit provider keys or customer contracts. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`, which supports Groq strict JSON Schema output. `STRIPE_SECRET_KEY` must be a test-mode key for provisioning, status refresh, and usage simulation. `BASE_URL` sets public portal links. SMTP is optional; without it, the interface displays an email preview.
+## Configuration
 
-## Project plan
+Copy `.env.example` to `.env`; keep `.env` out of Git.
 
-See [INVOQ_PLAN.md](INVOQ_PLAN.md) for product scope, trust model, API plan, Stripe workflow, demo script, schedule, risks, and acceptance criteria.
+| Variable | Required for | Notes |
+| --- | --- | --- |
+| `GROQ_API_KEY` | Uploaded PDF extraction | Sample contract does not call Groq. |
+| `GROQ_MODEL` | Uploaded PDF extraction | Defaults to `openai/gpt-oss-120b` for strict JSON Schema output. |
+| `STRIPE_SECRET_KEY` | Stripe operations | Use a Stripe test-mode key only. |
+| `DATABASE_PATH` | Persistence | Defaults to `./invoq.db` (SQLite). |
+| `BASE_URL` | Public portal links | Set this to the deployed HTTPS origin. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional; without SMTP, the app returns an email preview. |
 
-## Demo boundaries
+## API
 
-- Stripe test mode only; sandbox writes require a configured test key.
-- USD contracts for non-Indian business customers.
-- Extracted values must match source evidence before the approval action is enabled.
+| Route | Purpose |
+| --- | --- |
+| `POST /api/parse-contract` | Parse a multipart `pdf_file` or `sample_id=sample-a`; return extracted terms and trust audit. |
+| `GET /api/sample-pdf/sample-a` | Download the generated sample contract PDF. |
+| `GET /api/deal/{deal_id}` | Retrieve a saved deal review and provisioning state. |
+| `POST /api/provision-stripe` | Recheck the saved audit and provision after approval. |
+| `POST /api/simulate-usage` | Send an idempotent 500-event meter update and request an upcoming invoice preview. |
+| `GET /api/deal/{deal_id}/billing` | Refresh the Stripe setup invoice’s status. |
+| `POST /api/send-invoice-email` | Send through configured SMTP or return an email preview. |
+| `GET /portal/{token}` | Open the client’s read-only invoice status page. |
+| `GET /healthz` | Check service availability and provider configuration flags. |
+
+## Current boundaries
+
+- Stripe calls use test mode and require a valid sandbox key and compatible account capabilities.
+- The invoice preview reports estimated totals and expected credit application. It does not prove a credit grant was consumed; that requires a finalized usage invoice and confirmation from Stripe billing records.
+- Scanned PDFs and OCR are not supported. PDFs are limited to 20 MB and 30 pages.
+- The sample extraction is a known fixture. Uploaded contracts use Groq and can be blocked when evidence or schema checks fail.
+- Invoq checks commercial evidence; it does not provide legal advice or approve contracts on the vendor’s behalf.
+
+## Project files
+
+```text
+Invoq/
+├── main.py          # FastAPI app, extraction, trust audit, Stripe and email flows
+├── index.html       # Upload, review, approval, and billing interface
+├── pyproject.toml   # Runtime dependencies
+├── uv.lock          # Resolved dependency lockfile
+├── .env.example     # Local configuration template
+└── INVOQ_PLAN.md    # Product scope and implementation plan
+```
+
+See [INVOQ_PLAN.md](INVOQ_PLAN.md) for the full product scope, trust model, billing workflow, and demo plan.
