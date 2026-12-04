@@ -249,7 +249,7 @@ def quote_number_tokens(text: str) -> set[str]:
     for raw in re.findall(r"(?<![A-Za-z])\$?\s*\d[\d,]*(?:\.\d+)?%?", text):
         cleaned = raw.replace("$", "").replace(",", "").replace(" ", "").rstrip("%")
         try:
-            result.add(str(Decimal(cleaned).normalize()))
+            result.add(format(Decimal(cleaned).normalize(), "f"))
         except InvalidOperation:
             pass
     # Word-form durations are common in contracts (e.g. three-month ramp).
@@ -276,7 +276,7 @@ def audit_spec(spec: DealSpec, pages: list[PageEvidence]) -> list[AuditCheck]:
         tokens = quote_number_tokens(ev.verbatim_quote)
         for value in expected_values:
             if isinstance(value, Decimal):
-                token = str(value.normalize())
+                token = format(value.normalize(), "f")
             elif isinstance(value, int):
                 token = str(value)
             else:
