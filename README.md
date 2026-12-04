@@ -69,6 +69,12 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose a PDF or load the bu
 
 Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
 
+## Deploy with Railway
+
+The included [Dockerfile](Dockerfile) runs the FastAPI app with uv, and [railway.toml](railway.toml) sets the health check to `/healthz`. Create a Railway service from this GitHub repository and add `GROQ_API_KEY`, `STRIPE_SECRET_KEY`, and `BASE_URL` as service variables. Use a Stripe test-mode key. Set `DATABASE_PATH` to a mounted volume path (for example `/data/invoq.db`) if deal records should survive restarts.
+
+Railway provides the service origin after the first successful deployment. Add `invoq.golnk.in` as a custom domain in the hosting service, then use the DNS target and record type it returns in Cloudflare. The correct A-record IP or CNAME target depends on that deployment; it cannot be chosen before the origin exists.
+
 ## Configuration
 
 Copy `.env.example` to `.env`; keep `.env` out of Git.
