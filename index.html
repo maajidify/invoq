@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f2ff">
+  <meta name="theme-color" content="#f7f6fb">
   <title>Invoq — Contract to billing</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,16 +11,16 @@
   <style>
     :root {
       color-scheme: light;
-      --canvas: #f4f2ff;
+      --canvas: #f7f6fb;
       --paper: #fff;
-      --ink: #191723;
-      --muted: #737080;
-      --line: #dedbed;
-      --violet: #6248df;
-      --violet-dark: #5035c8;
-      --violet-pale: #eeeaff;
+      --ink: #1b1924;
+      --muted: #706d7a;
+      --line: #e3e0ed;
+      --violet: #684fe2;
+      --violet-deep: #5036c3;
+      --violet-pale: #f0edff;
       --error: #a12f38;
-      --shadow: 0 20px 50px rgb(43 32 94 / 8%);
+      --shadow: 0 22px 58px rgb(38 29 83 / 8%);
     }
 
     * { box-sizing: border-box; }
@@ -33,7 +33,7 @@
       margin: 0;
       display: grid;
       place-items: center;
-      padding: 36px 26px;
+      padding: 44px 22px;
       background: var(--canvas);
       color: var(--ink);
       font-family: "DM Sans", sans-serif;
@@ -42,99 +42,108 @@
     }
 
     main {
-      width: min(100%, 880px);
-      margin-top: -2vh;
+      width: min(100%, 740px);
+      margin: auto;
+      text-align: center;
     }
 
-    .hero-line {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 32px;
+    .brand-mark {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      margin: 0 auto 24px;
+      grid-template: repeat(4, 1fr) / repeat(4, 1fr);
+      gap: 3px;
+      transform: rotate(-8deg);
+    }
+
+    .brand-mark span { border-radius: 2px; }
+    .brand-mark span:nth-child(1) { grid-area: 1 / 2; background: #c8bdf8; }
+    .brand-mark span:nth-child(2) { grid-area: 2 / 1; background: #ddd7fa; }
+    .brand-mark span:nth-child(3) { grid-area: 2 / 2; background: var(--violet); }
+    .brand-mark span:nth-child(4) { grid-area: 2 / 3; background: #aa9af0; }
+    .brand-mark span:nth-child(5) { grid-area: 3 / 2; background: #d5cef8; }
+    .brand-mark span:nth-child(6) { grid-area: 3 / 3; background: var(--violet-deep); }
+    .brand-mark span:nth-child(7) { grid-area: 3 / 4; background: #d5cef8; }
+    .brand-mark span:nth-child(8) { grid-area: 4 / 3; background: #c8bdf8; }
+
+    .eyebrow {
+      margin: 0;
+      color: #736b97;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.17em;
+      line-height: 1.4;
+      text-transform: uppercase;
     }
 
     h1 {
-      margin: 0 0 0 -0.075em;
+      margin: 12px 0 0;
       font-family: "Space Grotesk", sans-serif;
-      font-size: clamp(5rem, 13vw, 8.5rem);
+      font-size: clamp(5.25rem, 13vw, 8.5rem);
       font-weight: 600;
-      letter-spacing: -0.095em;
-      line-height: 0.92;
+      letter-spacing: -0.105em;
+      line-height: 0.94;
+      text-wrap: balance;
     }
-
-    .pixel-mark {
-      display: grid;
-      width: 132px;
-      height: 132px;
-      flex: 0 0 auto;
-      grid-template: repeat(4, 1fr) / repeat(4, 1fr);
-      gap: 5px;
-      transform: rotate(-7deg);
-    }
-
-    .pixel-mark span { border-radius: 3px; }
-    .pixel-mark span:nth-child(1) { grid-area: 2 / 1; background: #d8d1fa; }
-    .pixel-mark span:nth-child(2) { grid-area: 1 / 2; background: #c1b5f5; }
-    .pixel-mark span:nth-child(3) { grid-area: 2 / 2; background: var(--violet); }
-    .pixel-mark span:nth-child(4) { grid-area: 3 / 2; background: #d8d1fa; }
-    .pixel-mark span:nth-child(5) { grid-area: 1 / 3; background: #ded9f8; }
-    .pixel-mark span:nth-child(6) { grid-area: 2 / 3; background: #9783ed; }
-    .pixel-mark span:nth-child(7) { grid-area: 3 / 3; background: var(--violet-dark); }
-    .pixel-mark span:nth-child(8) { grid-area: 4 / 3; background: #c1b5f5; }
-    .pixel-mark span:nth-child(9) { grid-area: 2 / 4; background: #d8d1fa; }
-    .pixel-mark span:nth-child(10) { grid-area: 3 / 4; background: #b5a7f2; }
 
     .description {
-      max-width: 500px;
-      margin: 25px 0 0 4px;
+      max-width: 480px;
+      margin: 23px auto 0;
       color: var(--muted);
-      font-size: clamp(1rem, 2.2vw, 1.17rem);
-      line-height: 1.65;
+      font-size: clamp(1rem, 2.3vw, 1.15rem);
+      font-weight: 400;
       letter-spacing: -0.025em;
+      line-height: 1.7;
       text-wrap: pretty;
     }
 
-    .upload-wrap { margin-top: 52px; }
+    .upload-wrap {
+      width: min(100%, 680px);
+      margin: 47px auto 0;
+    }
 
     .upload-bar {
       position: relative;
       display: grid;
       width: 100%;
-      min-height: 132px;
-      grid-template-columns: 56px minmax(0, 1fr) auto;
+      min-height: 126px;
+      grid-template-columns: 54px minmax(0, 1fr) auto;
       align-items: center;
-      gap: 19px;
-      padding: 23px 24px;
-      border: 1px solid #ddd8f1;
-      border-radius: 17px;
+      gap: 18px;
+      padding: 22px 23px;
+      border: 1px dashed #c9c1e4;
+      border-radius: 15px;
       background: var(--paper);
       box-shadow: var(--shadow);
       color: inherit;
       text-align: left;
       cursor: pointer;
-      transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+      transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease, background 160ms ease;
     }
 
     .upload-bar:hover,
     .upload-bar.is-over {
-      border-color: #ad9ef1;
-      box-shadow: 0 24px 56px rgb(60 42 141 / 13%);
+      border-color: #907be9;
+      background: #fefeff;
+      box-shadow: 0 25px 62px rgb(63 45 143 / 13%);
       transform: translateY(-2px);
     }
 
-    .upload-bar.is-over { outline: 3px solid #e3ddff; }
+    .upload-bar.is-over { outline: 3px solid #e8e3ff; }
 
     .upload-bar:focus-visible {
-      outline: 3px solid rgb(98 72 223 / 38%);
+      outline: 3px solid rgb(104 79 226 / 38%);
       outline-offset: 4px;
     }
 
     .upload-icon {
       display: grid;
-      width: 56px;
-      height: 56px;
+      width: 54px;
+      height: 54px;
       place-items: center;
-      border-radius: 15px;
+      border: 1px solid #e5e0f8;
+      border-radius: 13px;
       background: var(--violet-pale);
       color: var(--violet);
     }
@@ -147,7 +156,7 @@
       overflow: hidden;
       font-size: 1rem;
       font-weight: 700;
-      letter-spacing: -0.025em;
+      letter-spacing: -0.03em;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -156,32 +165,31 @@
       display: block;
       margin-top: 6px;
       color: var(--muted);
-      font-size: 0.86rem;
+      font-size: 0.84rem;
       line-height: 1.4;
     }
 
     .browse {
       display: inline-flex;
-      min-height: 46px;
+      min-height: 44px;
       align-items: center;
       justify-content: center;
-      gap: 12px;
-      padding: 0 18px;
+      gap: 11px;
+      padding: 0 17px;
       border: 1px solid var(--violet);
-      border-radius: 10px;
+      border-radius: 9px;
       background: var(--violet);
-      color: white;
-      font-size: 0.9rem;
+      color: #fff;
+      font-size: 0.88rem;
       font-weight: 700;
       letter-spacing: -0.015em;
       white-space: nowrap;
-      transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+      transition: background 160ms ease, border-color 160ms ease;
     }
 
     .browse-arrow { font-size: 1.05rem; line-height: 1; }
     .upload-bar:hover .browse,
-    .upload-bar.is-over .browse { border-color: var(--violet-dark); background: var(--violet-dark); }
-    .upload-bar:hover .browse-arrow { transform: translate(2px, -2px); }
+    .upload-bar.is-over .browse { border-color: var(--violet-deep); background: var(--violet-deep); }
 
     .file-input {
       position: absolute;
@@ -196,7 +204,7 @@
     .file-status {
       margin: 13px 5px 0;
       color: var(--muted);
-      font-size: 0.84rem;
+      font-size: 0.83rem;
       line-height: 1.5;
       overflow-wrap: anywhere;
     }
@@ -204,24 +212,17 @@
     .file-status:empty { display: none; }
     .file-status.error { color: var(--error); }
 
-    @media (max-width: 620px) {
-      body { padding: 28px 20px; }
-      main { margin-top: -1vh; }
-      .hero-line { gap: 18px; }
-      .pixel-mark { width: 76px; height: 76px; gap: 3px; }
-      .pixel-mark span { border-radius: 2px; }
-      .description { margin: 19px 0 0 3px; }
-      .upload-wrap { margin-top: 38px; }
-      .upload-bar { min-height: 116px; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; padding: 18px; }
+    @media (max-width: 560px) {
+      body { padding: 32px 19px; }
+      .brand-mark { width: 36px; height: 36px; margin-bottom: 20px; gap: 2px; }
+      .eyebrow { font-size: 0.66rem; letter-spacing: 0.15em; }
+      h1 { font-size: clamp(5rem, 22vw, 7rem); }
+      .description { max-width: 380px; margin-top: 18px; font-size: 1rem; }
+      .upload-wrap { margin-top: 35px; }
+      .upload-bar { min-height: 0; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; padding: 18px; }
       .upload-icon { width: 48px; height: 48px; }
-      .browse { grid-column: 2; justify-self: start; min-height: 40px; margin-top: -3px; }
-    }
-
-    @media (max-width: 390px) {
-      .pixel-mark { width: 58px; height: 58px; }
-      .upload-bar { grid-template-columns: 42px minmax(0, 1fr); gap: 12px; padding: 15px; }
-      .upload-icon { width: 42px; height: 42px; }
-      .upload-title { font-size: 0.92rem; }
+      .upload-copy { text-align: left; }
+      .browse { grid-column: 2; justify-self: start; min-height: 40px; margin-top: -2px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -231,20 +232,20 @@
 </head>
 <body>
   <main>
-    <div class="hero-line">
-      <h1>Invoq</h1>
-      <div class="pixel-mark" aria-hidden="true">
-        <span></span><span></span><span></span><span></span><span></span>
-        <span></span><span></span><span></span><span></span><span></span>
-      </div>
+    <div class="brand-mark" aria-hidden="true">
+      <span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span>
     </div>
-    <p class="description">Signed terms, ready to bill. Upload a contract and turn its commercial clauses into clear, reviewable billing.</p>
+    <p class="eyebrow">Contract to billing</p>
+    <h1>Invoq</h1>
+    <p class="description">Turn signed commercial terms into clear, reviewable billing.</p>
 
     <div class="upload-wrap">
       <button class="upload-bar" id="upload-bar" type="button" aria-describedby="file-status" aria-label="Choose a contract PDF or drop one here">
         <span class="upload-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none">
-            <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15.5v3A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M7 3.75h6.7L18 8.1v12.15H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+            <path d="M13.5 4v4.5H18M8.5 13h7M8.5 16h4" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </span>
         <span class="upload-copy">
