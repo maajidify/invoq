@@ -384,7 +384,7 @@
       spec.credit_commitments.forEach((credit, index) => addTerm(terms, credit.label, `${money(credit.amount_usd)} · metered usage`, `${credit.clause_id} · p. ${credit.page} · “${credit.verbatim_quote}”`, fieldPass(`credit_commitments[${index}]`)));
       const failed = data.audit.filter(check => check.status === "fail");
       const audit = document.createElement("div"); audit.className = "audit-line";
-      audit.textContent = `${data.extraction_mode === "sample_fixture" ? "Known sample extraction" : "Groq structured extraction"} · ` + (failed.length ? `${failed.length} trust check${failed.length === 1 ? "" : "s"} need attention: ${failed.map(c => c.message).join(" ")}` : `${data.audit.length} deterministic checks passed. Every displayed price is matched to its quoted source page. Stripe has not been changed.`);
+      audit.textContent = `${data.extraction_mode === "sample_fixture" ? "Known sample extraction" : data.extraction_mode === "fireworks" ? "Fireworks structured extraction" : "Groq structured extraction"} · ` + (failed.length ? `${failed.length} trust check${failed.length === 1 ? "" : "s"} need attention: ${failed.map(c => c.message).join(" ")}` : `${data.audit.length} deterministic checks passed. Every displayed price is matched to its quoted source page. Stripe has not been changed.`);
       card.append(summary, terms, audit);
       const actions = document.createElement("div"); actions.className = "review-actions";
       const note = document.createElement("span"); note.className = "review-note"; note.textContent = "Provisioning creates test-mode Stripe billing objects after approval.";
