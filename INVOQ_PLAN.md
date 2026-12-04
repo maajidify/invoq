@@ -89,7 +89,7 @@ These are working defaults for the MVP. Revisit them only if the user or an actu
 6. **Client portal:** customer identity, payment state, schedule summary, usage total, credit grant remaining/applied, and upcoming invoice preview; never present estimates as posted invoices.
 7. **Usage simulation:** one fixed action (“Add 500 events”) with an idempotency key; show accepted event, resulting preview, and actual credit application only after invoice preparation/finalization confirms it.
 
-**Visual direction:** dark finance workbench with a restrained warm paper/contract surface for source text, precise monospace only for IDs and figures, clear green/amber/red trust states, and one strong accent. Avoid a generic chatbot layout. Design for laptop presentation and a legible 1366×768 stage screen; keep primary actions and status above the fold.
+**Visual direction:** a clean pale-lavender canvas with high-contrast ink typography, one vivid violet accent, and a small modular pixel mark. Take inspiration from Fireworks.ai’s confident headline scale and geometric color blocks while keeping Invoq’s own identity. Keep the upload action as the clear focal point, avoid gradients and decorative filler, and design for a legible 1366×768 stage screen.
 
 ## 5. System architecture
 
