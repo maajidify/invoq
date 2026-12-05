@@ -31,6 +31,7 @@ import pycountry
 import stripe
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fpdf import FPDF
 from groq import Groq
@@ -836,6 +837,7 @@ app = FastAPI(title="Invoq API", version="0.1.0", docs_url="/api/docs", redoc_ur
 
 
 app.include_router(auth_router)
+app.mount("/media", StaticFiles(directory=ROOT / "media"), name="media")
 
 
 @app.on_event("startup")

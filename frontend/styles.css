@@ -150,3 +150,19 @@ small,cite { color: var(--secondary); }
   .mast nav a { font-size: .81rem; }
   .term-list button { gap: .4rem; font-size: .84rem; }
 }
+
+.hero-demo { margin-top: 1rem; }
+.demo-trigger { display: inline-flex; align-items: center; gap: .55rem; padding: .45rem .15rem; border: 0; background: transparent; font-size: .9rem; font-weight: 550; }
+.demo-trigger:hover { text-decoration: underline; text-underline-offset: .22em; }
+.demo-play { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border: 1px solid var(--rule); border-radius: 50%; font-size: .6rem; }
+.demo-trigger small { font-size: .72rem; }
+.demo-dialog { position: fixed; inset: 0; margin: auto; width: min(60rem, 94vw); max-height: 96dvh; border: 1px solid var(--rule); border-radius: .7rem; padding: 0; background: var(--white); color: var(--ink); }
+.demo-dialog::backdrop { background: rgb(15 20 18 / 78%); }
+.demo-frame header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; }
+.demo-frame h2 { font: 400 1.5rem var(--display); }
+.demo-frame button { font-size: .88rem; }
+.demo-frame video { display: block; width: 100%; aspect-ratio: 16/9; max-height: calc(92dvh - 4rem); background: #09090b; }
+@media(max-width: 560px) {
+  .workspace header nav { flex-wrap: wrap; justify-content: flex-end; }
+  .workspace .demo-trigger small { display: none; }
+}

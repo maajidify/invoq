@@ -13,6 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev
 
+COPY media ./media
 COPY main.py auth.py invoice_email.py index.html ./
 
 EXPOSE 8080

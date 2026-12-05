@@ -1,4 +1,5 @@
 import {Button} from "./components/ui/button"
+import {DemoPlayer} from './DemoPlayer'
 import {UsageBurst} from './UsageBurst'
 import {Input} from "./components/ui/input"
 import {useEffect,useRef,useState} from 'react'
@@ -13,7 +14,7 @@ function Upload({open,busy,vendor,onLogout}:{open:(file?:File)=>void;busy:boolea
  const input=useRef<HTMLInputElement>(null)
  const [drag,setDrag]=useState(false)
  return <section className="intro"><header className="mast" id="top"><a href="/" className="wordmark">Invoq</a><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#example">Calculator</a>{vendor?<button onClick={onLogout}>Sign out</button>:<a className="nav-login" href="/sign-in">Sign in ↗</a>}</nav></header>
- <div className={vendor?"hero":"hero welcome"}><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Turn a signed agreement into a Stripe billing schedule. Review every charge against the clause it came from.</p>{!vendor&&<div className="hero-actions"><a href="/sign-in" className="primary get-started">Get started <span aria-hidden="true">→</span></a><a href="#sample">View sample</a></div>}</div>
+ <div className={vendor?"hero":"hero welcome"}><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Turn a signed agreement into a Stripe billing schedule. Review every charge against the clause it came from.</p>{!vendor&&<div className="hero-actions"><a href="/sign-in" className="primary get-started">Get started <span aria-hidden="true">→</span></a><a href="#sample">View sample</a></div>}<div className="hero-demo"><DemoPlayer/></div></div>
  {!vendor&&<img className="press-art" src={pressArt} width="1100" height="733" alt="" fetchPriority="high"/>}
  {vendor&&<div className="intake"><h2>Start with a contract</h2>
  <button className={'drop '+(drag?'drag':'')} disabled={busy} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!busy&&e.dataTransfer.files[0])open(e.dataTransfer.files[0])}}>
@@ -92,7 +93,7 @@ function App(){
  <GoogleSignIn enabled={googleEnabled} checking={checking}/>{error&&<p role="alert">{error}</p>}</main>
  if(!deal)return <main className="landing"><Upload open={open} busy={busy} vendor={vendor} onLogout={logout}/>{error&&<p role="alert">{error}</p>}</main>
  const failed=deal.audit.filter(x=>x.status==='fail'),complete=deal.status==='provisioned'&&!!deal.stripe
- return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><nav><a href="/">New contract ↗</a><button onClick={logout}>Sign out</button></nav></header>{error&&<p role="alert">{error}</p>}<div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>
+ return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><nav><DemoPlayer/><a href="/">New contract ↗</a><button onClick={logout}>Sign out</button></nav></header>{error&&<p role="alert">{error}</p>}<div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>
  <div className="columns"><div><nav aria-label="Contract views">{['Terms','Verification'].map(t=><button aria-pressed={t===tab} key={t} onClick={()=>setTab(t)}>{t}</button>)}</nav>{tab==='Terms'?<Terms deal={deal}/>:<section className="panel"><h2>Verification</h2>{[...failed,...deal.audit.filter(x=>x.status==='pass')].map((x,i)=><p key={i}><strong>{x.status==='pass'?'Passed':'Failed'}</strong> · {x.message}</p>)}</section>}</div>
  <aside>{complete?<Billing deal={deal}/>:failed.length||deal.status==='blocked'?<section className="panel"><h2>Approval blocked</h2><p>{failed.length} verification checks require review.</p><button onClick={()=>setTab('Verification')}>Inspect checks</button></section>:<Approval deal={deal} done={stripe=>setDeal({...deal,stripe,status:'provisioned'})}/>}</aside></div></main>
 }

@@ -24,6 +24,6 @@
   },
   "scripts": {
     "build": "tsc -p frontend && node frontend/build.mjs",
-    "build:assets": "npm run build && mkdir -p dist && cp index.html dist/index.html"
+    "build:assets": "npm run build && mkdir -p dist && cp index.html dist/index.html && cp -R media dist/"
   }
 }
