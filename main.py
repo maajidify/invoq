@@ -777,6 +777,7 @@ async def security_headers(request, call_next):
     return response
 
 
+@app.get("/sign-in", include_in_schema=False)
 @app.get("/")
 def index():
     return FileResponse(ROOT / "index.html")

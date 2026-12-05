@@ -96,6 +96,8 @@ Copy `.env.example` to `.env`; keep `.env` out of Git.
 
 Neon Managed Better Auth handles email and password sign-in. Configure the branch’s auth URL as `NEON_AUTH_BASE_URL` on Render and add the public HTTPS origin to Neon’s trusted domains. For local development, trust the local origin and set `BASE_URL` to that same origin. Vendor API requests use an HTTP-only session cookie. Send `X-Invoq-Request: 1` on API POST requests.
 
+The landing page links to `/sign-in`. To enable Google on the public site, register a Google Web OAuth client with authorized redirect URI `{NEON_AUTH_BASE_URL}/callback/google`, configure that client in Neon’s Google provider settings, and set `INVOQ_GOOGLE_SIGN_IN=true` on Render. Local team testing can use Neon’s shared Google client with the same flag. Neon verifies Google’s response and Invoq exchanges the one-time verifier for its HTTP-only session.
+
 Every new deal belongs to the account that parsed it. Historical deals have no recorded owner and need an explicit ownership assignment for vendor access. Existing tokenized client portal URLs remain usable.
 
 ## API

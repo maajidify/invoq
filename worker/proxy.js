@@ -9,6 +9,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const { pathname } = url;
+    if (pathname === "/sign-in") return env.ASSETS.fetch(new Request(new URL("/", url), request));
     if (!(pathname.startsWith("/api/") || pathname.startsWith("/portal/") ||
           pathname === "/healthz" || pathname === "/openapi.json")) {
       return env.ASSETS.fetch(request);
@@ -22,8 +23,9 @@ export default {
     for (const name of ["accept", "content-type"]) {
       if (request.headers.has(name)) headers.set(name, request.headers.get(name));
     }
-    const session = request.headers.get("cookie")?.split(/;\s*/).find(cookie => cookie.startsWith("__Host-invoq_session="));
-    if (session) headers.set("cookie", session);
+    const cookies = (request.headers.get("cookie") || "").split(/;\s*/).filter(cookie =>
+      cookie.startsWith("__Host-invoq_session=") || cookie.startsWith("__Host-invoq_oauth="));
+    if (cookies.length) headers.set("cookie", cookies.join("; "));
     if (request.headers.get("X-Invoq-Request") === "1") headers.set("X-Invoq-Request", "1");
     try {
       const response = await fetch(target, {
