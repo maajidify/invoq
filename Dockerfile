@@ -13,7 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev
 
-COPY main.py auth.py index.html ./
+COPY main.py auth.py invoice_email.py index.html ./
 
 EXPOSE 8080
 CMD ["sh", "-c", "uv run --no-sync uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}"]

@@ -22,6 +22,7 @@ from typing import Literal
 from uuid import uuid4
 
 from auth import router as auth_router, vendor_id
+from invoice_email import render_invoice_email
 
 import pdfplumber
 import psycopg
@@ -905,30 +906,21 @@ class EmailRequest(StrictModel):
         return value
 
 
-def invoice_email_content(record: dict) -> tuple[str, str]:
-    state = record.get("stripe") or {}
-    spec = DealSpec.model_validate(record["spec"])
-    base_url = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-    portal_url = state.get("portal_url") or f"{base_url}/portal/{state.get('portal_token', '')}"
-    invoice_url = state.get("hosted_invoice_url") or ""
-    fee_total = sum((fee.amount_usd for fee in spec.one_time_fees), Decimal("0"))
-    citations = [
-        f"{fee.label} ({fee.clause_id}, page {fee.page}): {fee.verbatim_quote}"
-        for fee in spec.one_time_fees
-    ]
-    citations_html = "".join(f"<li>{html.escape(line)}</li>" for line in citations)
-    safe_name = html.escape(spec.client.name)
-    invoice_link = f'<p><a href="{html.escape(invoice_url, quote=True)}">View and pay the Stripe invoice</a></p>' if invoice_url else ""
-    html_body = f"""<div style="font-family:Arial,sans-serif;color:#211d31;max-width:560px;margin:auto">
-      <p style="color:#6953d7;font-weight:bold;letter-spacing:.12em">INVOQ · BILLING</p>
-      <h1 style="font-size:24px">Invoice for {safe_name}</h1>
-      <p>Your contract setup invoice is ready. Amount due: <strong>${fee_total:.2f} USD</strong>, due in {spec.client.payment_terms_days} days.</p>
-      <ul>{citations_html}</ul>
-      {invoice_link}<p><a href="{html.escape(portal_url, quote=True)}">Open your live billing portal</a></p>
-      <p style="color:#777">The invoice and billing terms reflect the contract clauses reviewed by the vendor.</p>
-    </div>"""
-    text_body = f"Invoice for {spec.client.name}\nAmount due: ${fee_total:.2f} USD\nDue in {spec.client.payment_terms_days} days\nInvoice: {invoice_url}\nBilling portal: {portal_url}\n"
-    return html_body, text_body + "\n".join(citations)
+def invoice_email_content(record: dict) -> tuple[str, str, str]:
+    state = record["stripe"]
+    portal_url = state.get("portal_url", "")
+    if not portal_url and state.get("portal_token"):
+        base_url = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+        portal_url = f"{base_url}/portal/{state['portal_token']}"
+    invoice = None
+    key = os.getenv("STRIPE_SECRET_KEY", "")
+    if key.startswith(("sk_test_", "rk_test_")):
+        try:
+            invoice = stripe.Invoice.retrieve(state["setup_invoice_id"], api_key=key)
+        except stripe.StripeError:
+            # The contract summary and saved hosted invoice link still work offline.
+            pass
+    return render_invoice_email(DealSpec.model_validate(record["spec"]), state, portal_url, invoice)
 
 
 @app.post("/api/send-invoice-email")
@@ -938,8 +930,7 @@ def send_invoice_email(request: EmailRequest, user_id: str = Depends(vendor_id))
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     if record["status"] != "provisioned" or not (record.get("stripe") or {}).get("setup_invoice_id"):
         raise HTTPException(409, detail={"code": "invoice_not_ready", "message": "Provision and finalize the setup invoice before sending it."})
-    html_body, text_body = invoice_email_content(record)
-    subject = "Your Invoq contract invoice"
+    subject, html_body, text_body = invoice_email_content(record)
     mode = invoice_email_mode()
     if mode == "resend":
         payload = {
