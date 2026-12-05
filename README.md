@@ -1,155 +1,125 @@
-<div align="center">
-  <img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,13,14&height=190&section=header&text=Invoq&fontSize=58&fontColor=ffffff&fontAlignY=38&desc=Contract%20terms%2C%20verified%20before%20they%20become%20billing.&descAlignY=60&descSize=16" alt="Invoq — Contract terms, verified before they become billing" width="100%" />
+# Invoq
 
-  ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
-  ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-  ![uv](https://img.shields.io/badge/packages-uv-DE5FE9?style=flat-square)
-  ![Stripe test mode](https://img.shields.io/badge/Stripe-test%20mode-635BFF?style=flat-square&logo=stripe&logoColor=white)
-</div>
+Invoq turns a signed enterprise contract into a Stripe billing schedule. A finance team can upload a PDF, trace each proposed charge back to its clause, and approve the setup once. Stripe then has the prices, schedule, meter, credits and invoice it needs to bill the customer.
 
-Invoq turns commercial terms in an enterprise contract into a reviewable Stripe Billing setup. It extracts cited terms, checks each value against the source PDF, and requires human approval before creating Stripe objects.
+Built for Indian SaaS and services teams selling in USD to international buyers. Invoq was built for **Track 1 · Usage-Based — “Contracts that bill themselves”** at the Stripe × The Product Folks *Make it Count* buildathon. The public app uses Stripe sandbox payments.
 
-> Built for Indian SaaS and services teams billing enterprise customers abroad in USD.
+[Open Invoq](https://invoq.golnk.in/) · [Download the sample contract](https://invoq.golnk.in/api/sample-pdf/sample-a) · [Browse the API](https://invoq.golnk.in/api/docs) · [Check service health](https://invoq.golnk.in/healthz)
 
-## What it does
+## Follow one contract through billing
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Read the contract</strong><br />
-      Extract page-aware text and tables from PDFs, then produce a structured proposal with Groq.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Check the evidence</strong><br />
-      Verify quotes, values, currency, buyer country, phase durations, and usage tiers before approval.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Provision Stripe Billing</strong><br />
-      Create test-mode customers, prices, a usage meter, a subscription schedule, credits, and a setup invoice.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Hand off to the client</strong><br />
-      Share the hosted invoice and read-only portal, refresh payment status, and simulate metered usage.
-    </td>
-  </tr>
-</table>
+The sample agreement is for Acme Robotics. It shows why a single monthly price would miss important terms.
 
-## How the pipeline works
+| What the agreement says | What Invoq creates in Stripe |
+| --- | --- |
+| $500 setup fee, payable within 7 days | A customer, a clause-cited invoice item and a finalized USD invoice with a hosted payment link and Net 7 terms. |
+| $300/month for months 1–3, then $900/month | A platform product, two recurring prices and a multi-phase subscription schedule. |
+| $0.05 per 100 inference events through 10,000 events, then $0.02 per 100 | A usage product, sum meter and graduated metered price. The compiler converts raw-event thresholds to billable units. |
+| $150 in promotional usage credits | A credit grant scoped to the metered price. The setup fee and recurring base fee remain payable. |
+
+1. **Read the agreement.** Sign in with Google, upload a selectable-text PDF, or select **Review sample agreement**. For uploads, pdfplumber reads page text and tables. Fireworks proposes structured terms with a clause ID, page and quotation. The built-in sample uses a fixed extraction so a demo can run without an inference key.
+2. **Review the evidence.** Expand a commercial term to see its source. The Python audit checks the cited text and numbers, billing units, tier thresholds, phase durations, payment terms, currency and buyer country. A failed check blocks provisioning on the server. Supported uploads are up to 20 MB and 30 pages and require a text layer.
+3. **Approve the Stripe setup.** Enter the buyer’s billing email and address and choose **Approve & provision**. Invoq saves returned Stripe IDs as it creates resources and uses idempotency keys when creating them. The vendor can reopen the deal from its saved link.
+4. **Send the buyer their invoice.** The email leads with the setup invoice, remaining balance and payment action when available. It lists setup charges, the subscription schedule, usage tiers, credits and contract excerpts. HTML and plain-text versions include the hosted Stripe invoice and a tokenized client portal. A paid invoice shows the amount paid. Resend accepts the message for delivery, and its email log records the outcome.
+5. **Follow the payment and usage.** The client portal shows the setup amount, terms and invoice status. The vendor workspace follows payment notifications and has separate controls to **Simulate 2,000 events** and **Refresh summary & preview**. Refreshing reads Stripe without submitting another event.
+
+## What the sandbox rehearsal verified
+
+| Check | Observed result |
+| --- | --- |
+| Declined payment, then successful payment | Stripe delivered signed `invoice.payment_failed` and `invoice.paid` events through the public Cloudflare endpoint. Invoq showed the failure, then the public client portal showed **PAID**. The rehearsal initiated both attempts through the Stripe sandbox API. |
+| Two events on a sum meter | The sample sent 1,200 and 800 raw events with distinct identifiers. At 100 events per billable unit, Stripe counted **12 + 8 = 20 units**. The minute summary initially showed zero while Stripe processed the events. |
+| Usage and credit reconciliation | The upcoming invoice showed **$1.00** in usage, **$1.00** in projected billing credit and a **$300.00** total for the ramp month. The preview covers the billing period. A finalized usage invoice establishes the actual credit consumed. |
+
+To rehearse the browser payment flow, open the hosted **setup** invoice. Use Stripe’s declined test card `4000 0000 0000 0002`, then `4242 4242 4242 4242` with a future expiry and a three-digit CVC. Watch the vendor invoice badge and the event deliveries in Stripe Workbench. To demonstrate metering, send one burst and refresh until the summary catches up. The interface shows both event identifiers and the invoice preview ID.
+
+## How the deployed services fit together
 
 ```mermaid
-graph LR
-    A[PDF upload or sample] --> B[FastAPI intake]
-    B --> C[pdfplumber pages and tables]
-    C --> D{Source}
-    D -->|Uploaded PDF| E[Groq structured extraction]
-    D -->|Known sample| F[Sample extraction]
-    E --> G[Pydantic schema]
-    F --> G
-    G --> H[Deterministic evidence audit]
-    H --> I[(SQLite deal record)]
-    H -->|All checks pass + approval| J[Stripe Billing test mode]
-    J --> K[Invoice, portal, usage preview]
+flowchart LR
+    Vendor[Vendor browser] --> Edge[Cloudflare Worker and UI assets]
+    Buyer[Buyer] -->|Client portal| Edge
+    Edge -->|API and portal requests| API[FastAPI on Render]
+    API <-->|Deals and billing records| DB[(Neon Postgres)]
+    API <-->|Google sign-in and sessions| Auth[Neon Auth]
+    API <-->|Contract text and proposed terms| AI[Fireworks]
+    API -->|Approved setup and usage| Stripe[Stripe Billing sandbox]
+    Stripe -->|Signed invoice events| Edge
+    API -->|Invoice email| Resend
+    Resend --> Buyer
+    Buyer -->|Hosted invoice payment| Stripe
 ```
 
-The model proposes contract terms; deterministic Python validates and compiles them. A passing audit is required server-side, so browser state alone cannot unlock provisioning.
+| Component | Responsibility | Source |
+| --- | --- | --- |
+| React, TypeScript and Tailwind | Landing page, Google sign-in, contract review, approval, payment status and usage simulation. The build bundles the UI, fonts and illustrations into the tracked `index.html`. | [Workspace](frontend/App.tsx) · [Usage controls](frontend/UsageBurst.tsx) · [Build script](frontend/build.mjs) |
+| Cloudflare Workers | Serves static assets at the public domain and proxies API, portal and webhook requests to Render. For the webhook, it forwards the original body and Stripe signature. | [Worker](worker/proxy.js) · [Deployment config](wrangler.jsonc) |
+| Render and FastAPI | Runs the Python API in Docker with Uvicorn. Handles PDF ingestion, evidence checks, Stripe calls, portal rendering and email dispatch. Python dependencies are locked with uv. | [Backend](main.py) · [Dockerfile](Dockerfile) · [Render Blueprint](render.yaml) |
+| Neon Postgres and Neon Auth | Postgres persists deal evidence, vendor ownership, Stripe IDs, usage-burst progress and payment notifications. Managed Better Auth handles Google OAuth. Invoq uses an HTTP-only session cookie and checks deal ownership on vendor requests. | [Auth flow](auth.py) · [Storage and access tests](tests/test_vendor_access.py) |
+| Fireworks, pdfplumber and Pydantic | Fireworks extracts terms from page-aware PDF text. Pydantic validates their structure before the deterministic audit. Groq is an alternative when configured without Fireworks. fpdf2 generates the downloadable sample. | [Extraction and verification](main.py) |
+| Stripe Billing | Owns the customer, product catalog, prices, meter, schedule, credit grant, hosted invoice and payment record. The API verifies webhook signatures on raw request bytes and persists each event ID once. A delayed failure cannot overwrite a paid outcome. | [Stripe integration](main.py) · [Webhook and retry tests](tests/test_stripe_events.py) |
+| Resend | Sends clause-cited email from `billing@invoq.golnk.in` on the verified sending domain. Identical send requests use the same provider idempotency key. SMTP and local preview modes are also available. | [Invoice email renderer](invoice_email.py) · [Email tests](tests/test_invoice_email.py) |
 
-## Quick start
+**Optional Lago comparison.** The repository also includes a local experiment using a pinned upstream Lago demo. It prices 500 sample events at $0.25 and replays the transaction to check deduplication. The deployed payment and metering flow uses Stripe. [Lago setup](scripts/setup-lago.sh) · [Comparison script](scripts/lago_sample.py)
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
+## Run locally
+
+Use Python 3.12 and uv. The committed frontend bundle lets you start the app before installing Node dependencies.
 
 ```bash
-uv sync
+git clone https://github.com/maajidify/invoq.git
+cd invoq
 cp .env.example .env
+uv sync --frozen
 uv run uvicorn main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Set `NEON_AUTH_BASE_URL` to your branch’s Managed Better Auth URL, then enable the Google provider as described under Vendor access. Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
+Open [the local app](http://127.0.0.1:8000) or [the local API docs](http://127.0.0.1:8000/api/docs). Startup creates the database tables. With `DATABASE_URL` unset, local development uses SQLite at `./invoq.db`. The public landing page and sample PDF work immediately. The vendor workspace, including sample review, requires the Google sign-in configuration below.
 
-Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
+To edit the frontend, install Node.js and npm, then run the following from the repository root. Reload the page after rebuilding.
 
-## Deploy on Cloudflare and Render
-
-Cloudflare serves the UI at `invoq.golnk.in`. Its Worker forwards API, health, OpenAPI and portal requests to FastAPI on Render. Neon Postgres stores the deal evidence and Stripe object IDs across API restarts.
-
-1. Create the Render service from [the Invoq Blueprint](https://dashboard.render.com/blueprint/new?repo=https://github.com/maajidify/invoq). Enter the pooled Neon `DATABASE_URL`, the Fireworks key and the Stripe sandbox key in Render. Set `FIREWORKS_MODEL` there if your Fireworks deployment requires a specific model.
-2. Open `/healthz` on the HTTPS service URL assigned by Render. From the repo root, run `wrangler secret put API_ORIGIN` and enter that service origin. Deploy with `wrangler deploy`. The origin binding survives later Git builds.
-3. Open [public API health](https://invoq.golnk.in/healthz), then load the sample, approve provisioning and open the portal. Restart the Render service and reopen the same portal to verify persistence. Free Render services can take about a minute to wake after 15 idle minutes.
-
-## Configuration
-
-Copy `.env.example` to `.env`; keep `.env` out of Git.
-
-| Variable | Required for | Notes |
-| --- | --- | --- |
-| `GROQ_API_KEY` | Uploaded PDF extraction | Sample contract does not call Groq. |
-| `GROQ_MODEL` | Uploaded PDF extraction | Defaults to `openai/gpt-oss-120b` for strict JSON Schema output. |
-| `STRIPE_SECRET_KEY` | Stripe operations | Use a Stripe test-mode key only. |
-| `FIREWORKS_API_KEY`, `FIREWORKS_MODEL` | Uploaded PDF extraction | Fireworks takes precedence when configured. |
-| `DATABASE_URL` | Hosted persistence | Pooled Neon PostgreSQL connection string with TLS. Local runs read the Neon CLI’s `.env.local`; deployment uses the Render environment. |
-| `DATABASE_PATH` | Persistence | Defaults to `./invoq.db` (SQLite). |
-| `BASE_URL` | Public portal links | Set this to the deployed HTTPS origin. |
-| `RESEND_API_KEY`, `RESEND_FROM` | Invoice email through Resend | The default sender is `Invoq Billing <billing@invoq.golnk.in>`. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional alternative when Resend is unconfigured. Without either provider the app shows a preview. |
-
-### Sending invoice emails from the deployed app
-
-Add `invoq.golnk.in` in Resend and publish the DNS records Resend provides in Cloudflare. Once Resend verifies the domain, create a sending-only key scoped to it and save the key as `RESEND_API_KEY` on the Render service `invoq-api`. Apply the environment change. Check `/healthz` for `invoice_email_mode` set to `resend`. This field reports the configured transport. The Resend email log shows delivery outcomes.
-
-In the provisioned deal, enter a recipient and select **Send invoice email**. The message includes the cited setup fees, hosted Stripe invoice and client portal link. Resend deduplicates identical invoice email requests for 24 hours.
-
-## Vendor access
-
-Neon Managed Better Auth handles Google sign-in for new and returning vendors. Configure the branch’s auth URL as `NEON_AUTH_BASE_URL` on Render and add the public HTTPS origin to Neon’s trusted domains. For local development, trust the local origin and set `BASE_URL` to that same origin. Vendor API requests use an HTTP-only session cookie. Send `X-Invoq-Request: 1` on API POST requests.
-
-The landing page links to `/sign-in`. To enable Google on the public site, register a Google Web OAuth client with authorized redirect URI `{NEON_AUTH_BASE_URL}/callback/google`, configure that client in Neon’s Google provider settings, and set `INVOQ_GOOGLE_SIGN_IN=true` on Render. Local team testing can use Neon’s shared Google client with the same flag. Neon verifies Google’s response and Invoq exchanges the one-time verifier for its HTTP-only session.
-
-Every new deal belongs to the account that parsed it. Historical deals have no recorded owner and need an explicit ownership assignment for vendor access. Existing tokenized client portal URLs remain usable.
-
-## API
-
-| Route | Purpose |
-| --- | --- |
-| `POST /api/parse-contract` | Parse a multipart `pdf_file` or `sample_id=sample-a`; return extracted terms and trust audit. |
-| `GET /api/sample-pdf/sample-a` | Download the generated sample contract PDF. |
-| `GET /api/deal/{deal_id}` | Retrieve a saved deal review and provisioning state. |
-| `POST /api/provision-stripe` | Recheck the saved audit and provision after approval. |
-| `POST /api/simulate-usage` | Submit 2,000 raw events in two idempotent batches and check the meter summary and upcoming invoice. |
-| `GET /api/deal/{deal_id}/billing` | Refresh the Stripe setup invoice’s status. |
-| `POST /api/send-invoice-email` | Send a clause-cited email through Resend or SMTP, or return a preview. |
-| `GET /api/deal/{deal_id}/usage/{burst_id}` | Refresh the Stripe summary and invoice preview without submitting usage. |
-| `POST /api/webhooks/stripe` | Verify Stripe’s signature and record sandbox invoice payment outcomes. |
-| `GET /api/deal/{deal_id}/payment-status` | Read the vendor’s latest persisted payment status. |
-| `GET /portal/{token}` | Open the client’s read-only invoice status page. |
-| `GET /healthz` | Check service availability and provider configuration flags. |
-
-## Stripe sandbox demo
-
-Register the snapshot events `invoice.paid` and `invoice.payment_failed` at `https://invoq.golnk.in/api/webhooks/stripe` in the same Stripe sandbox used for provisioning. Save the endpoint signing secret as `STRIPE_WEBHOOK_SECRET` on the API service. For local tests, use `stripe listen --events invoice.paid,invoice.payment_failed --forward-to localhost:8000/api/webhooks/stripe` and use the listener’s signing secret locally.
-
-1. Provision a sample deal and open the hosted setup invoice. Try the declined test card `4000 0000 0000 0002`, then pay with `4242 4242 4242 4242`. Use a future expiry and a three-digit CVC. Watch the invoice badge in the vendor workspace and inspect the two deliveries in Stripe Workbench. Resending the same event returns `duplicate_ignored`.
-2. Choose **Simulate 2,000 events**. The sample reports 1,200 and 800 raw events as 12 and 8 billable units. The summary is the Stripe total for that customer, meter and UTC minute. Use **Refresh summary & preview** while Stripe aggregates usage. The preview shows the invoice-period metered quantity, charges and projected billing credits, which can update after the summary.
-3. Check the hosted invoice against its Stripe invoice record. Invoq uses Stripe Hosted Invoices for settlement.
-
-## Current boundaries
-
-- Stripe calls use test mode and require a valid sandbox key and compatible account capabilities.
-- The invoice preview reports estimated totals and expected credit application. It does not prove a credit grant was consumed; that requires a finalized usage invoice and confirmation from Stripe billing records.
-- Scanned PDFs and OCR are not supported. PDFs are limited to 20 MB and 30 pages.
-- The sample extraction is a known fixture. Uploaded contracts use Groq and can be blocked when evidence or schema checks fail.
-- Invoq checks commercial evidence; it does not provide legal advice or approve contracts on the vendor’s behalf.
-
-## Project files
-
-```text
-Invoq/
-├── main.py          # FastAPI app, extraction, trust audit, Stripe and email flows
-├── index.html       # Upload, review, approval, and billing interface
-├── pyproject.toml   # Runtime dependencies
-├── uv.lock          # Resolved dependency lockfile
-├── .env.example     # Local configuration template
-└── INVOQ_PLAN.md    # Product scope and implementation plan
+```bash
+npm ci
+npm run build
 ```
 
-See [INVOQ_PLAN.md](INVOQ_PLAN.md) for the full product scope, trust model, billing workflow, and demo plan.
+Run the backend suite with `uv run python -m unittest discover -s tests`. It covers Google sign-in, ownership, email formatting and retries, signature verification, duplicate and out-of-order webhooks, and recovery after a partially submitted usage burst. The tests use isolated fixtures and mocked provider calls.
+
+## Configure and deploy
+
+Use the public HTTPS origin for `BASE_URL` in the deployed app. Use `http://127.0.0.1:8000` for local development. Copy variable names from the [environment example](.env.example).
+
+| Service | Settings | Where they belong |
+| --- | --- | --- |
+| Neon Postgres | `DATABASE_URL` (pooled PostgreSQL URL with TLS). `DATABASE_PATH` selects a local SQLite file. | Render environment or local server environment |
+| Google via Neon Auth | `NEON_AUTH_BASE_URL`, `INVOQ_GOOGLE_SIGN_IN=true`, `BASE_URL` | API environment. Google OAuth client credentials belong in Neon’s Google provider settings. |
+| Fireworks or Groq | `FIREWORKS_API_KEY`, optional `FIREWORKS_MODEL` (default `auto`), or `GROQ_API_KEY` and optional `GROQ_MODEL` | API environment for uploaded contracts |
+| Stripe | `STRIPE_SECRET_KEY` (sandbox), `STRIPE_WEBHOOK_SECRET` (specific to the endpoint) | API environment |
+| Email | `RESEND_API_KEY`, optional `RESEND_FROM`. SMTP mode uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`. | API environment. Leaving both transports unconfigured enables preview mode. |
+| Cloudflare | `API_ORIGIN` set to the Render service’s HTTPS origin | Worker secret |
+
+1. **Set up Neon and Google.** Create the database and enable Neon Auth on the intended branch. Add the app origin to Neon’s trusted domains. Enable the Google provider and register its redirect URI, `{NEON_AUTH_BASE_URL}/callback/google`, in the Google web OAuth client. Use the same origin consistently for local sign-in.
+2. **Deploy the backend on Render.** Connect the repository using the [Render Blueprint](render.yaml). Set the database, auth, extraction and Stripe variables. Configure email and the webhook secret on the same service. Render builds the Docker image and checks `/healthz`.
+3. **Deploy the Cloudflare Worker.** Install the frontend dependencies with `npm ci`. From the root, run `npx wrangler secret put API_ORIGIN`, enter the Render HTTPS origin, then run `npx wrangler deploy`. Attach the app’s custom domain to the Worker. Wrangler builds the assets through `npm run build:assets`.
+4. **Connect Stripe notifications.** In the same sandbox used for provisioning, register the snapshot events `invoice.paid` and `invoice.payment_failed` at `https://<your-app-domain>/api/webhooks/stripe`. Put that endpoint’s signing secret on Render. To test locally, run `stripe listen --events invoice.paid,invoice.payment_failed --forward-to localhost:8000/api/webhooks/stripe` and use the local listener’s signing secret.
+5. **Verify the email sender.** Add the sending domain in Resend, publish its DNS records in Cloudflare, then create a domain-scoped sending key. Set `RESEND_FROM` when using a different sender. The public health endpoint reports the selected transport. Check delivery for a particular message in Resend’s email log.
+
+## API and troubleshooting
+
+Vendor routes require a signed-in owner. Browser POST requests use `X-Invoq-Request: 1`. The Stripe webhook authenticates using `Stripe-Signature`. Browse the available routes and request schemas in the [interactive API reference](https://invoq.golnk.in/api/docs).
+
+| Task | Route |
+| --- | --- |
+| Download the sample PDF | `GET /api/sample-pdf/sample-a` |
+| Upload a PDF or review the sample | `POST /api/parse-contract` with multipart field `pdf_file` or `sample_id=sample-a` |
+| Reopen a review or approve billing | `GET /api/deal/{deal_id}` · `POST /api/provision-stripe` |
+| Email an invoice or open its client portal | `POST /api/send-invoice-email` · `GET /portal/{token}` |
+| Report usage or refresh a previous burst | `POST /api/simulate-usage` · `GET /api/deal/{deal_id}/usage/{burst_id}` |
+| Read persisted status or refresh from Stripe | `GET /api/deal/{deal_id}/payment-status` · `GET /api/deal/{deal_id}/billing` |
+| Receive payment notifications | `POST /api/webhooks/stripe` |
+| Check configured providers | `GET /healthz` |
+
+- **Sample works but upload fails.** Check the extraction provider on `/healthz` and confirm the PDF has selectable text. Open the verification tab for a contract that parsed but failed an evidence check.
+- **Usage was accepted but the preview still shows zero.** Use **Refresh summary & preview**. The meter summary covers one UTC minute and the preview covers the billing period. Stripe can update them at different times.
+- **Stripe shows a payment but the workspace hasn’t updated.** Check the delivery in Stripe Workbench, the endpoint’s signing secret on Render and `stripe_webhook_configured` on `/healthz`. A replay of the same recorded event returns `duplicate_ignored`.
+- **Invoice email shows a preview.** Check `invoice_email_mode` on `/healthz`. For Resend, verify the sending domain and apply the API key on Render before retrying.
