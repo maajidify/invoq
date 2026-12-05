@@ -801,7 +801,16 @@ def simulate_usage_event(request: UsageRequest, record: dict, *, refresh: bool =
         time.sleep(1.5)
         observed = usage_summary(state, stamp)
     preview = usage_preview(state)
-    return {"event_id": request.event_id, "event_name": state["meter_event_name"], "events": events,
+    # Standalone burst estimate. The invoice preview also includes earlier usage in its billing period.
+    prior_limit = 0
+    estimate = Decimal(0)
+    for tier in usage.tiers:
+        upper = min(tier.up_to or 2000, 2000)
+        estimate += Decimal(upper - prior_limit) / size * tier.unit_amount_usd
+        if upper == 2000:
+            break
+        prior_limit = upper
+    return {"expected_charge_usd": str(estimate), "event_id": request.event_id, "event_name": state["meter_event_name"], "events": events,
             "events_reported": 2000, "meter_quantity": sum(values), "unit_label": usage.unit_label,
             "summary": {"window_start": window, "window_end": window+60, "submitted_units": target,
                         "stripe_units": observed, "status": "unavailable" if observed is None else
@@ -980,10 +989,14 @@ def refresh_usage(deal_id: str, burst_id: str, user_id: str = Depends(vendor_id)
 
 @app.get("/api/deal/{deal_id}/payment-status")
 def payment_status(deal_id: str, user_id: str = Depends(vendor_id)):
-    record = load_record(deal_id, user_id=user_id)
-    if record is None:
+    with db_connect() as conn:
+        row = execute_params(conn, """SELECT stripe_json FROM deals JOIN deal_owners USING(deal_id)
+            WHERE deal_id=? AND user_id=?""", (deal_id, user_id)).fetchone()
+    if row is None:
         raise HTTPException(404, "No deal exists with that ID.")
-    return {"status": (record.get("stripe") or {}).get("invoice_status")}
+    state = json.loads(row["stripe_json"] or "{}")
+    apply_invoice_notifications(deal_id, state)
+    return {"status": state.get("invoice_status")}
 
 
 @app.get("/api/deal/{deal_id}/billing")
