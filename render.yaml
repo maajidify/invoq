@@ -7,6 +7,8 @@ services:
     envVars:
       - key: BASE_URL
         value: https://invoq.golnk.in
+      - key: INVOQ_GOOGLE_SIGN_IN
+        value: "true"
       - key: NEON_AUTH_BASE_URL
         sync: false
       - key: DATABASE_URL
