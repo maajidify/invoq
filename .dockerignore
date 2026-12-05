@@ -9,3 +9,7 @@ invoq.db
 invoq.db-shm
 invoq.db-wal
 dist
+
+integrations/lago
+node_modules
+.wrangler

@@ -1,3 +1,0 @@
-[submodule "integrations/lago"]
-	path = integrations/lago
-	url = https://github.com/getlago/lago.git

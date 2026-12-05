@@ -11,3 +11,5 @@ invoq.db-wal
 
 node_modules/
 .wrangler/
+
+/integrations/lago/
