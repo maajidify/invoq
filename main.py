@@ -13,6 +13,7 @@ import sqlite3
 import ssl
 import unicodedata
 import time
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from decimal import Decimal, InvalidOperation
@@ -21,6 +22,8 @@ from typing import Literal
 from uuid import uuid4
 
 import pdfplumber
+import psycopg
+from psycopg.rows import dict_row
 import pycountry
 import stripe
 from dotenv import load_dotenv
@@ -31,9 +34,9 @@ from groq import Groq
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-load_dotenv()
-
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env.local")
+load_dotenv(ROOT / ".env")
 DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(ROOT / "invoq.db")))
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 30
@@ -208,11 +211,26 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def db_connect() -> sqlite3.Connection:
+@contextmanager
+def db_connect():
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        with psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10) as conn:
+            yield conn
+        return
+    if os.getenv("RENDER") == "true":
+        raise RuntimeError("Configure DATABASE_URL for persistent deal storage on Render.")
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DATABASE_PATH, timeout=10)
-    conn.row_factory = sqlite3.Row
-    return conn
+    with closing(sqlite3.connect(DATABASE_PATH, timeout=10)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
+
+
+def execute_params(conn, statement, params):
+    # These static statements use question marks only as parameter placeholders.
+    if isinstance(conn, psycopg.Connection):
+        statement = statement.replace("?", "%s")
+    return conn.execute(statement, params)
 
 
 def init_db() -> None:
@@ -484,7 +502,7 @@ def extract_contract_spec(canonical: str) -> DealSpec:
 
 def save_record(record: ParseRecord) -> None:
     with db_connect() as conn:
-        conn.execute("""INSERT INTO deals(deal_id,status,source_name,source_sha256,page_count,spec_json,audit_json,pages_json,created_at)
+        execute_params(conn, """INSERT INTO deals(deal_id,status,source_name,source_sha256,page_count,spec_json,audit_json,pages_json,created_at)
             VALUES(?,?,?,?,?,?,?,?,?)""", (record.deal_id, record.status, record.source_name, record.source_sha256,
             record.page_count, record.spec.model_dump_json(), json.dumps([c.model_dump() for c in record.audit]),
             json.dumps([p.model_dump() for p in record.pages]), record.created_at))
@@ -492,7 +510,7 @@ def save_record(record: ParseRecord) -> None:
 
 def load_record(deal_id: str) -> dict | None:
     with db_connect() as conn:
-        row = conn.execute("SELECT * FROM deals WHERE deal_id=?", (deal_id,)).fetchone()
+        row = execute_params(conn, "SELECT * FROM deals WHERE deal_id=?", (deal_id,)).fetchone()
     if not row:
         return None
     result = dict(row)
@@ -506,9 +524,9 @@ def load_record(deal_id: str) -> dict | None:
 def persist_stripe_state(deal_id: str, state: dict, status: str | None = None) -> None:
     with db_connect() as conn:
         if status:
-            conn.execute("UPDATE deals SET stripe_json=?, status=? WHERE deal_id=?", (json.dumps(state), status, deal_id))
+            execute_params(conn, "UPDATE deals SET stripe_json=?, status=? WHERE deal_id=?", (json.dumps(state), status, deal_id))
         else:
-            conn.execute("UPDATE deals SET stripe_json=? WHERE deal_id=?", (json.dumps(state), deal_id))
+            execute_params(conn, "UPDATE deals SET stripe_json=? WHERE deal_id=?", (json.dumps(state), deal_id))
 
 
 def stripe_create(resource, params: dict, deal_id: str, operation: str):
@@ -812,7 +830,7 @@ def provision_stripe(request: ProvisionRequest):
     if not os.getenv("STRIPE_SECRET_KEY"):
         raise HTTPException(503, detail={"code": "stripe_not_configured", "message": "Stripe sandbox provisioning is unavailable until STRIPE_SECRET_KEY is configured."})
     with db_connect() as conn:
-        conn.execute("UPDATE deals SET status=?, approved_at=COALESCE(approved_at, ?) WHERE deal_id=?", ("approved", now_iso(), deal_id))
+        execute_params(conn, "UPDATE deals SET status=?, approved_at=COALESCE(approved_at, ?) WHERE deal_id=?", ("approved", now_iso(), deal_id))
     state = provision_deal(deal_id, record, request.billing_email, request.billing_address)
     return {"deal_id": deal_id, "status": "provisioned", "stripe": state}
 

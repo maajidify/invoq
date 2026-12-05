@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: invoq-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: BASE_URL
+        value: https://invoq.golnk.in
+      - key: DATABASE_URL
+        sync: false
+      - key: FIREWORKS_API_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false

@@ -65,15 +65,17 @@ cp .env.example .env
 uv run uvicorn main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `GROQ_API_KEY`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
 
 Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
 
-## Deploy with Railway
+## Deploy on Cloudflare and Render
 
-The included [Dockerfile](Dockerfile) runs the FastAPI app with uv, and [railway.toml](railway.toml) sets the health check to `/healthz`. Create a Railway service from this GitHub repository and add `GROQ_API_KEY`, `STRIPE_SECRET_KEY`, and `BASE_URL` as service variables. Use a Stripe test-mode key. Set `DATABASE_PATH` to a mounted volume path (for example `/data/invoq.db`) if deal records should survive restarts.
+Cloudflare serves the UI at `invoq.golnk.in`. Its Worker forwards API, health, OpenAPI and portal requests to FastAPI on Render. Neon Postgres stores the deal evidence and Stripe object IDs across API restarts.
 
-Railway provides the service origin after the first successful deployment. Add `invoq.golnk.in` as a custom domain in the hosting service, then use the DNS target and record type it returns in Cloudflare. The correct A-record IP or CNAME target depends on that deployment; it cannot be chosen before the origin exists.
+1. Create the Render service from [the Invoq Blueprint](https://dashboard.render.com/blueprint/new?repo=https://github.com/maajidify/invoq). Enter the pooled Neon `DATABASE_URL`, the Fireworks key and the Stripe sandbox key in Render. Set `FIREWORKS_MODEL` there if your Fireworks deployment requires a specific model.
+2. Open `/healthz` on the HTTPS service URL assigned by Render. From the repo root, run `wrangler secret put API_ORIGIN` and enter that service origin. Deploy with `wrangler deploy`. The origin binding survives later Git builds.
+3. Open [public API health](https://invoq.golnk.in/healthz), then load the sample, approve provisioning and open the portal. Restart the Render service and reopen the same portal to verify persistence. Free Render services can take about a minute to wake after 15 idle minutes.
 
 ## Configuration
 
@@ -84,6 +86,8 @@ Copy `.env.example` to `.env`; keep `.env` out of Git.
 | `GROQ_API_KEY` | Uploaded PDF extraction | Sample contract does not call Groq. |
 | `GROQ_MODEL` | Uploaded PDF extraction | Defaults to `openai/gpt-oss-120b` for strict JSON Schema output. |
 | `STRIPE_SECRET_KEY` | Stripe operations | Use a Stripe test-mode key only. |
+| `FIREWORKS_API_KEY`, `FIREWORKS_MODEL` | Uploaded PDF extraction | Fireworks takes precedence when configured. |
+| `DATABASE_URL` | Hosted persistence | Pooled Neon PostgreSQL connection string with TLS. Local runs read the Neon CLI’s `.env.local`; deployment uses the Render environment. |
 | `DATABASE_PATH` | Persistence | Defaults to `./invoq.db` (SQLite). |
 | `BASE_URL` | Public portal links | Set this to the deployed HTTPS origin. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional; without SMTP, the app returns an email preview. |

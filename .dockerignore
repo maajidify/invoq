@@ -13,3 +13,5 @@ dist
 integrations/lago
 node_modules
 .wrangler
+
+.neon
