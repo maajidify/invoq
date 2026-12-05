@@ -1,7 +1,7 @@
 import {Button} from "./components/ui/button"
 import {Input} from "./components/ui/input"
 import {useEffect,useRef,useState} from 'react'
-import {AccountForm,type Vendor} from './AccountForm'
+import {GoogleSignIn,type Vendor} from './GoogleSignIn'
 import {ProductStory} from './ProductStory'
 import {createRoot} from 'react-dom/client'
 import {api,usd,type Deal,type Evidence,type StripeState} from './api'
@@ -70,7 +70,7 @@ function App(){
  useEffect(()=>{if(!vendor||signInPage)return;let active=true;const id=new URLSearchParams(location.search).get('deal');if(id){setBusy(true);api<Deal>('/api/deal/'+encodeURIComponent(id)).then(d=>{if(active)setDeal(d)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setBusy(false)})}return ()=>{active=false}},[vendor])
  async function open(file?:File){setError('');if(file&&file.size>20*1024*1024){setError('Choose a PDF smaller than 20 MB.');return}setBusy(true);try{const f=new FormData();file?f.append('pdf_file',file):f.append('sample_id','sample-a');const d=await api<Deal>('/api/parse-contract',f);setDeal(d);setTab('Terms');history.replaceState(null,'','?deal='+encodeURIComponent(d.deal_id))}catch(e){setError(String(e))}finally{setBusy(false)}}
  if(signInPage)return <main className="sign-in-page"><a className="wordmark" href="/">Invoq</a>
- <AccountForm googleEnabled={googleEnabled} onSession={()=>location.replace('/'+dealSearch)}/>{error&&<p role="alert">{error}</p>}</main>
+ <GoogleSignIn enabled={googleEnabled} checking={checking}/>{error&&<p role="alert">{error}</p>}</main>
  if(!deal)return <main className="landing"><Upload open={open} busy={busy} vendor={vendor} onLogout={logout}/>{error&&<p role="alert">{error}</p>}</main>
  const failed=deal.audit.filter(x=>x.status==='fail'),complete=deal.status==='provisioned'&&!!deal.stripe
  return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><nav><a href="/">New contract ↗</a><button onClick={logout}>Sign out</button></nav></header>{error&&<p role="alert">{error}</p>}<div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>

@@ -6,7 +6,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/auth")
 NEON_COOKIE = "__Secure-neon-auth.session_token"
@@ -78,45 +78,9 @@ def vendor_id(request: Request) -> str:
     return user["id"]
 
 
-class Credentials(BaseModel):
-    email: str
-    password: SecretStr
-
-
-def authenticate(credentials, response, *, signup):
-    email = credentials.email.strip()
-    password = credentials.password.get_secret_value()
-    if len(email) > 254 or not 1 <= len(password) <= 128:
-        raise HTTPException(400, "Enter a valid email and password.")
-    payload = {"email": email, "password": password}
-    if signup:
-        payload["name"] = email.split("@", 1)[0] or "Vendor"
-    result = neon_request("sign-up/email" if signup else "sign-in/email", payload=payload)
-    if not result.is_success:
-        if signup:
-            raise HTTPException(400, "Account creation failed. Check your email and password, or sign in.")
-        raise HTTPException(401, "The email or password is incorrect.")
-    token = result.cookies.get(NEON_COOKIE)
-    if not token:
-        raise HTTPException(403, "Check your email for verification, then sign in.")
-    user = result.json()["user"]
-    response.set_cookie(cookie_name(), token, httponly=True, secure=secure_cookies(), samesite="lax", path="/")
-    return {"id": user["id"], "email": user["email"]}
-
-
 @router.get("/session")
 def session(request: Request):
     return {"user": session_user(request), "google_enabled": google_enabled()}
-
-
-@router.post("/sign-in")
-def sign_in(credentials: Credentials, response: Response):
-    return authenticate(credentials, response, signup=False)
-
-
-@router.post("/sign-up")
-def sign_up(credentials: Credentials, response: Response):
-    return authenticate(credentials, response, signup=True)
 
 
 @router.post("/sign-out")
@@ -140,7 +104,7 @@ def deal_query(deal):
 @router.post("/google")
 def start_google(body: GoogleStart, response: Response):
     if not google_enabled():
-        raise HTTPException(503, "Google sign-in is unavailable. Sign in with email.")
+        raise HTTPException(503, "Google sign-in is awaiting configuration.")
     base = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
     context = deal_query(body.deal)
     callback = base + "/api/auth/google/callback"

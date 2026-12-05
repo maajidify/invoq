@@ -38,17 +38,12 @@
 @media(max-width:700px){.story,.pricing-example{grid-template-columns:1fr;margin:36px 0;gap:16px}}
 
 .account-form{display:grid;gap:.85rem;text-align:left}
-.account-form h2{margin:0}
-.account-form label{display:grid;gap:.35rem;font-size:.85rem}
-.account-form .quiet{margin:0;justify-self:start;padding:.2rem 0}
 .account-form [role=alert]{margin:0;color:#873524}
 
 .get-started{display:inline-flex;align-items:center;gap:1.25rem;text-decoration:none}
 .sign-in-page{width:min(calc(100% - 3rem),24rem);margin:clamp(3rem,10vh,7rem) auto}
 .sign-in-page>.wordmark{display:inline-block;margin-bottom:2.5rem}
 .account-form h1{font:400 clamp(2.6rem,6vw,3.35rem)/1.1 "Instrument Serif",Georgia,serif;margin:0 0 .6rem}
-.auth-divider{display:flex;align-items:center;gap:.75rem;font-size:.85rem;color:#526054}
-.auth-divider::before,.auth-divider::after{content:"";height:1px;flex:1;background:#cdd4ca}
 
 .hero.welcome{display:block;text-align:center}
 .welcome .opening p{margin:1.25rem auto;max-width:43ch}

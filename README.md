@@ -65,7 +65,7 @@ cp .env.example .env
 uv run uvicorn main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Set `NEON_AUTH_BASE_URL` to your branch’s Managed Better Auth URL, then create a vendor account or sign in. Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Set `NEON_AUTH_BASE_URL` to your branch’s Managed Better Auth URL, then enable the Google provider as described under Vendor access. Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
 
 Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
 
@@ -94,7 +94,7 @@ Copy `.env.example` to `.env`; keep `.env` out of Git.
 
 ## Vendor access
 
-Neon Managed Better Auth handles email and password sign-in. Configure the branch’s auth URL as `NEON_AUTH_BASE_URL` on Render and add the public HTTPS origin to Neon’s trusted domains. For local development, trust the local origin and set `BASE_URL` to that same origin. Vendor API requests use an HTTP-only session cookie. Send `X-Invoq-Request: 1` on API POST requests.
+Neon Managed Better Auth handles Google sign-in for new and returning vendors. Configure the branch’s auth URL as `NEON_AUTH_BASE_URL` on Render and add the public HTTPS origin to Neon’s trusted domains. For local development, trust the local origin and set `BASE_URL` to that same origin. Vendor API requests use an HTTP-only session cookie. Send `X-Invoq-Request: 1` on API POST requests.
 
 The landing page links to `/sign-in`. To enable Google on the public site, register a Google Web OAuth client with authorized redirect URI `{NEON_AUTH_BASE_URL}/callback/google`, configure that client in Neon’s Google provider settings, and set `INVOQ_GOOGLE_SIGN_IN=true` on Render. Local team testing can use Neon’s shared Google client with the same flag. Neon verifies Google’s response and Invoq exchanges the one-time verifier for its HTTP-only session.
 
