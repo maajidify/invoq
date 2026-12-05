@@ -23,6 +23,9 @@ export default {
     for (const name of ["accept", "content-type"]) {
       if (request.headers.has(name)) headers.set(name, request.headers.get(name));
     }
+    if (pathname === "/api/webhooks/stripe" && request.headers.has("stripe-signature")) {
+      headers.set("stripe-signature", request.headers.get("stripe-signature"));
+    }
     const cookies = (request.headers.get("cookie") || "").split(/;\s*/).filter(cookie =>
       cookie.startsWith("__Host-invoq_session=") || cookie.startsWith("__Host-invoq_oauth="));
     if (cookies.length) headers.set("cookie", cookies.join("; "));

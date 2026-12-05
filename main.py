@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 import pycountry
 import stripe
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fpdf import FPDF
 from groq import Groq
@@ -247,6 +247,17 @@ def init_db() -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS deal_owners (
             deal_id TEXT PRIMARY KEY REFERENCES deals(deal_id), user_id TEXT NOT NULL
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS invoice_notifications (
+            event_id TEXT PRIMARY KEY, deal_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+            customer_id TEXT NOT NULL, status TEXT NOT NULL, occurred_at BIGINT NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS notification_lookup ON invoice_notifications(deal_id, invoice_id, customer_id)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS usage_bursts (
+            deal_id TEXT NOT NULL REFERENCES deals(deal_id), burst_id TEXT NOT NULL,
+            stamp BIGINT NOT NULL, first_sent INTEGER NOT NULL DEFAULT 0,
+            second_sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(deal_id, burst_id)
+        )""")
+
 
 
 def extract_pdf(data: bytes) -> tuple[list[PageEvidence], str]:
@@ -530,7 +541,21 @@ def load_record(deal_id: str, *, user_id: str | None = None) -> dict | None:
     result["audit"] = json.loads(result.pop("audit_json"))
     result["pages"] = json.loads(result.pop("pages_json"))
     result["stripe"] = json.loads(result.pop("stripe_json")) if result.get("stripe_json") else None
+    if result["stripe"]:
+        apply_invoice_notifications(deal_id, result["stripe"])
     return result
+
+
+def apply_invoice_notifications(deal_id: str, state: dict) -> None:
+    with db_connect() as conn:
+        event = execute_params(conn, """SELECT status, occurred_at FROM invoice_notifications
+            WHERE deal_id=? AND invoice_id=? AND customer_id=?
+            ORDER BY CASE WHEN status='paid' THEN 0 ELSE 1 END, occurred_at DESC LIMIT 1""",
+            (deal_id, state.get("setup_invoice_id"), state.get("customer_id"))).fetchone()
+    if event and event["status"] == "paid":
+        state.update(invoice_status="paid", paid_at=event["occurred_at"])
+    elif event and state.get("invoice_status") in {"open", "payment_failed"}:
+        state["invoice_status"] = "payment_failed"
 
 
 def persist_stripe_state(deal_id: str, state: dict, status: str | None = None) -> None:
@@ -695,48 +720,93 @@ def provision_deal(deal_id: str, record: dict, billing_email: str, billing_addre
         raise HTTPException(502, detail={"code": "provisioning_failed", "message": "Provisioning stopped unexpectedly. Successful object IDs have been saved for review."})
 
 
-def simulate_usage_event(request: UsageRequest, record: dict) -> dict:
+def usage_summary(state: dict, stamp: int) -> int | None:
+    start = stamp - stamp % 60
+    try:
+        result = stripe.billing.Meter.list_event_summaries(state["meter_id"], customer=state["customer_id"],
+            start_time=start, end_time=start + 60)
+        return sum(int(row.aggregated_value) for row in result.data)
+    except stripe.StripeError:
+        return None
+
+
+def usage_preview(state: dict) -> dict:
+    try:
+        invoice = stripe.Invoice.create_preview(customer=state["customer_id"], subscription=state["subscription_id"])
+        # Elevated fixed charges and discounts can appear alongside the metered line.
+        lines = invoice.lines.auto_paging_iter() if invoice.lines.has_more else invoice.lines.data
+        metered_cents = credits = quantity = 0
+        for item in lines:
+            line = item.to_dict()
+            price = ((line.get("pricing") or {}).get("price_details") or {}).get("price")
+            if price == state["metered_price_id"]:
+                metered_cents += line["amount"]
+                quantity += line.get("quantity") or 0
+                credits += sum(part["amount"] for part in line.get("pretax_credit_amounts") or []
+                               if part["type"] == "credit_balance_transaction")
+        return {"id": invoice.id, "status": "preview", "total_usd": str(Decimal(invoice.total) / 100),
+                "credits_expected_usd": str(Decimal(credits) / 100), "metered_usd": str(Decimal(metered_cents) / 100),
+                "quantity": quantity}
+    except stripe.StripeError:
+        return {"status": "unavailable", "total_usd": None, "credits_expected_usd": None, "metered_usd": None, "quantity": None}
+
+
+def simulate_usage_event(request: UsageRequest, record: dict, *, refresh: bool = False) -> dict:
     key = os.getenv("STRIPE_SECRET_KEY", "")
-    if not (key.startswith("sk_test_") or key.startswith("rk_test_")):
-        raise HTTPException(503, detail={"code": "test_key_required", "message": "Configure a Stripe test-mode secret key before sending usage."})
+    if not key.startswith(("sk_test_", "rk_test_")):
+        raise HTTPException(503, "Configure a Stripe test-mode secret key to report usage.")
     state = record.get("stripe") or {}
     if not state.get("meter_id") or not state.get("subscription_id"):
-        raise HTTPException(409, detail={"code": "deal_not_provisioned", "message": "Provision this deal before simulating usage."})
-    spec = DealSpec.model_validate(record["spec"])
-    unit_size = meter_unit_size(spec.metered_usage.unit_label)
-    if 500 % unit_size:
-        raise HTTPException(422, detail={"code": "usage_unit_mismatch", "message": "The 500-event demo increment does not align with the contract billing unit."})
-    value = 500 // unit_size
+        raise HTTPException(409, "Provision this deal before simulating usage.")
+    usage = DealSpec.model_validate(record["spec"]).metered_usage
+    size = meter_unit_size(usage.unit_label)
+    if 2000 % size or 2000 // size < 2:
+        raise HTTPException(422, "2,000 events must represent at least two whole contract billing units.")
+    first = max(1, 1200 // size)
+    values = (first, 2000 // size - first)
+    params = (request.deal_id, request.event_id)
     stripe.api_key = key
-    try:
-        event = stripe.billing.MeterEvent.create(
-            event_name=state["meter_event_name"],
-            payload={"stripe_customer_id": state["customer_id"], "value": str(value)},
-            identifier=f"invoq-{request.event_id}", timestamp=int(time.time()),
-        )
-        event_ref = getattr(event, "id", None) or getattr(event, "identifier", None) or request.event_id
-        event_ids = state.setdefault("meter_event_ids", [])
-        if event_ref not in event_ids:
-            event_ids.append(event_ref)
-            persist_stripe_state(request.deal_id, state)
-        try:
-            preview = stripe.Invoice.create_preview(customer=state["customer_id"], subscription=state["subscription_id"])
-            total_cents = getattr(preview, "total", None)
-            line_data = getattr(getattr(preview, "lines", None), "data", []) or []
-            credit_cents = sum(int((entry.get("amount") if isinstance(entry, dict) else getattr(entry, "amount", None)) or 0)
-                               for line in line_data
-                               for entry in (line.get("pretax_credit_amounts", []) if isinstance(line, dict) else getattr(line, "pretax_credit_amounts", []) or []))
-            preview_data = {"id": preview.id, "status": "preview", "total_usd": str(Decimal(total_cents) / 100) if total_cents is not None else None,
-                            "credits_expected_usd": str(Decimal(credit_cents) / 100),
-                            "message": "Stripe upcoming invoice preview; not a finalized or payable invoice."}
-        except stripe.StripeError:
-            preview_data = {"status": "unavailable", "total_usd": None, "credits_expected_usd": None,
-                            "message": "Stripe accepted the usage event, but the invoice preview is not available yet."}
-        return {"event_id": event_ref, "event_name": state["meter_event_name"], "events_reported": 500,
-                "meter_quantity": value, "expected_charge_usd": str(sum((t.unit_amount_usd for t in spec.metered_usage.tiers[:1]), Decimal("0")) * Decimal(value)),
-                "preview": preview_data}
-    except stripe.StripeError:
-        raise HTTPException(502, detail={"code": "stripe_usage_failed", "message": "Stripe did not confirm the usage event or upcoming invoice preview."})
+    with db_connect() as conn:
+        if not refresh:
+            execute_params(conn, """INSERT INTO usage_bursts(deal_id,burst_id,stamp) VALUES(?,?,?)
+                ON CONFLICT(deal_id,burst_id) DO NOTHING""", (*params, int(time.time())))
+        burst = execute_params(conn, "SELECT * FROM usage_bursts WHERE deal_id=? AND burst_id=?", params).fetchone()
+    if not burst:
+        raise HTTPException(404, "This usage simulation was not found.")
+    stamp = burst["stamp"]
+    events = []
+    for index, column in enumerate(("first_sent", "second_sent")):
+        identifier = f"invoq-{request.deal_id}-{request.event_id}-{index+1}"
+        if not burst[column]:
+            if refresh:
+                raise HTTPException(409, "Retry the original simulation to finish sending both events.")
+            if int(time.time()) - stamp >= 23 * 3600:
+                raise HTTPException(409, "This unfinished simulation is too old to retry safely.")
+            try:
+                stripe.billing.MeterEvent.create(event_name=state["meter_event_name"],
+                    payload={"stripe_customer_id": state["customer_id"], "value": str(values[index])},
+                    identifier=identifier, timestamp=stamp, idempotency_key=identifier)
+            except stripe.StripeError:
+                raise HTTPException(502, "Stripe has not confirmed both events. Retry this simulation.")
+            with db_connect() as conn:
+                execute_params(conn, f"UPDATE usage_bursts SET {column}=1 WHERE deal_id=? AND burst_id=?", params)
+        events.append({"identifier": identifier, "raw_events": values[index]*size, "meter_quantity": values[index]})
+    window = stamp - stamp % 60
+    with db_connect() as conn:
+        sent = execute_params(conn, """SELECT SUM(first_sent) AS first_count, SUM(second_sent) AS second_count
+            FROM usage_bursts WHERE deal_id=? AND stamp>=? AND stamp<?""", (request.deal_id, window, window+60)).fetchone()
+    target = sent["first_count"]*values[0] + sent["second_count"]*values[1]
+    observed = usage_summary(state, stamp)
+    if not refresh and (observed is None or observed < target):
+        time.sleep(1.5)
+        observed = usage_summary(state, stamp)
+    preview = usage_preview(state)
+    return {"event_id": request.event_id, "event_name": state["meter_event_name"], "events": events,
+            "events_reported": 2000, "meter_quantity": sum(values), "unit_label": usage.unit_label,
+            "summary": {"window_start": window, "window_end": window+60, "submitted_units": target,
+                        "stripe_units": observed, "status": "unavailable" if observed is None else
+                        ("counted" if observed >= target else "processing")},
+            "preview": preview}
 
 
 def make_sample_pdf() -> bytes:
@@ -766,7 +836,7 @@ def startup() -> None:
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    if request.method == "POST" and request.url.path.startswith("/api/"):
+    if request.method == "POST" and request.url.path.startswith("/api/") and request.url.path != "/api/webhooks/stripe":
         # A custom header requires a CORS preflight from a different origin.
         if request.headers.get("X-Invoq-Request") != "1":
             return JSONResponse({"error": {"message": "Use the Invoq workspace to submit this request."}}, status_code=403)
@@ -776,6 +846,33 @@ async def security_headers(request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.post("/api/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(503, "The Stripe webhook signing secret is not configured.")
+    try:
+        event = stripe.Webhook.construct_event(await request.body(), request.headers.get("stripe-signature", ""), secret).to_dict()
+    except (ValueError, stripe.SignatureVerificationError):
+        raise HTTPException(400, "Invalid Stripe webhook payload or signature.")
+    if event["livemode"] or event["type"] not in {"invoice.paid", "invoice.payment_failed"}:
+        return {"status": "ignored"}
+    invoice = event["data"]["object"]
+    deal_id = (invoice.get("metadata") or {}).get("deal_id")
+    if not deal_id:
+        return {"status": "ignored"}
+    status = "paid" if event["type"] == "invoice.paid" else "payment_failed"
+    timestamp = (invoice.get("status_transitions") or {}).get("paid_at") or event["created"]
+    def record_event():
+        with db_connect() as conn:
+            return execute_params(conn, """INSERT INTO invoice_notifications
+                (event_id,deal_id,invoice_id,customer_id,status,occurred_at) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(event_id) DO NOTHING""",
+                (event["id"], deal_id, invoice["id"], invoice["customer"], status, timestamp)).rowcount
+    inserted = await run_in_threadpool(record_event)
+    return {"status": "processed" if inserted else "duplicate_ignored", "event_id": event["id"]}
 
 
 @app.get("/sign-in", include_in_schema=False)
@@ -792,7 +889,7 @@ def invoice_email_mode() -> str:
 
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "invoice_email_mode": invoice_email_mode(), "fireworks_configured": bool(os.getenv("FIREWORKS_API_KEY")), "groq_configured": bool(os.getenv("GROQ_API_KEY")), "stripe_configured": bool(os.getenv("STRIPE_SECRET_KEY"))}
+    return {"status": "ok", "invoice_email_mode": invoice_email_mode(), "stripe_webhook_configured": bool(os.getenv("STRIPE_WEBHOOK_SECRET")), "fireworks_configured": bool(os.getenv("FIREWORKS_API_KEY")), "groq_configured": bool(os.getenv("GROQ_API_KEY")), "stripe_configured": bool(os.getenv("STRIPE_SECRET_KEY"))}
 
 
 @app.get("/api/sample-pdf/{sample_id}")
@@ -871,6 +968,24 @@ def simulate_usage(request: UsageRequest, user_id: str = Depends(vendor_id)):
     return simulate_usage_event(request, record)
 
 
+@app.get("/api/deal/{deal_id}/usage/{burst_id}")
+def refresh_usage(deal_id: str, burst_id: str, user_id: str = Depends(vendor_id)):
+    record = load_record(deal_id, user_id=user_id)
+    if record is None:
+        raise HTTPException(404, "No deal exists with that ID.")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{12,90}", burst_id):
+        raise HTTPException(404, "Unknown usage simulation.")
+    return simulate_usage_event(UsageRequest(deal_id=deal_id, event_id=burst_id), record, refresh=True)
+
+
+@app.get("/api/deal/{deal_id}/payment-status")
+def payment_status(deal_id: str, user_id: str = Depends(vendor_id)):
+    record = load_record(deal_id, user_id=user_id)
+    if record is None:
+        raise HTTPException(404, "No deal exists with that ID.")
+    return {"status": (record.get("stripe") or {}).get("invoice_status")}
+
+
 @app.get("/api/deal/{deal_id}/billing")
 def get_billing_status(deal_id: str, user_id: str = Depends(vendor_id)):
     record = load_record(deal_id, user_id=user_id)
@@ -887,7 +1002,8 @@ def get_billing_status(deal_id: str, user_id: str = Depends(vendor_id)):
         invoice = stripe.Invoice.retrieve(state["setup_invoice_id"])
         state["invoice_status"] = invoice.status
         persist_stripe_state(deal_id, state)
-        return {"deal_id": deal_id, "invoice_id": invoice.id, "status": invoice.status,
+        apply_invoice_notifications(deal_id, state)
+        return {"deal_id": deal_id, "invoice_id": invoice.id, "status": state["invoice_status"],
                 "paid": invoice.status == "paid", "hosted_invoice_url": invoice.hosted_invoice_url,
                 "amount_due_usd": str(Decimal(invoice.amount_due or 0) / 100)}
     except stripe.StripeError:
@@ -993,6 +1109,7 @@ def client_portal(portal_token: str):
             state["invoice_status"] = invoice.status
             state["hosted_invoice_url"] = invoice.hosted_invoice_url
             persist_stripe_state(record["deal_id"], state)
+            apply_invoice_notifications(record["deal_id"], state)
     except stripe.StripeError:
         pass
     spec = DealSpec.model_validate(record["spec"])

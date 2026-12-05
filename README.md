@@ -115,11 +115,22 @@ Every new deal belongs to the account that parsed it. Historical deals have no r
 | `GET /api/sample-pdf/sample-a` | Download the generated sample contract PDF. |
 | `GET /api/deal/{deal_id}` | Retrieve a saved deal review and provisioning state. |
 | `POST /api/provision-stripe` | Recheck the saved audit and provision after approval. |
-| `POST /api/simulate-usage` | Send an idempotent 500-event meter update and request an upcoming invoice preview. |
+| `POST /api/simulate-usage` | Submit 2,000 raw events in two idempotent batches and check the meter summary and upcoming invoice. |
 | `GET /api/deal/{deal_id}/billing` | Refresh the Stripe setup invoice’s status. |
 | `POST /api/send-invoice-email` | Send a clause-cited email through Resend or SMTP, or return a preview. |
+| `GET /api/deal/{deal_id}/usage/{burst_id}` | Refresh the Stripe summary and invoice preview without submitting usage. |
+| `POST /api/webhooks/stripe` | Verify Stripe’s signature and record sandbox invoice payment outcomes. |
+| `GET /api/deal/{deal_id}/payment-status` | Read the vendor’s latest persisted payment status. |
 | `GET /portal/{token}` | Open the client’s read-only invoice status page. |
 | `GET /healthz` | Check service availability and provider configuration flags. |
+
+## Stripe sandbox demo
+
+Register the snapshot events `invoice.paid` and `invoice.payment_failed` at `https://invoq.golnk.in/api/webhooks/stripe` in the same Stripe sandbox used for provisioning. Save the endpoint signing secret as `STRIPE_WEBHOOK_SECRET` on the API service. For local tests, use `stripe listen --events invoice.paid,invoice.payment_failed --forward-to localhost:8000/api/webhooks/stripe` and use the listener’s signing secret locally.
+
+1. Provision a sample deal and open the hosted setup invoice. Try the declined test card `4000 0000 0000 0002`, then pay with `4242 4242 4242 4242`. Use a future expiry and a three-digit CVC. Watch the invoice badge in the vendor workspace and inspect the two deliveries in Stripe Workbench. Resending the same event returns `duplicate_ignored`.
+2. Choose **Simulate 2,000 events**. The sample reports 1,200 and 800 raw events as 12 and 8 billable units. The summary is the Stripe total for that customer, meter and UTC minute. Use **Refresh summary & preview** while Stripe aggregates usage. The preview shows the invoice-period metered quantity, charges and projected billing credits, which can update after the summary.
+3. Check the hosted invoice against its Stripe invoice record. Invoq uses Stripe Hosted Invoices for settlement.
 
 ## Current boundaries
 

@@ -1,4 +1,5 @@
 import {Button} from "./components/ui/button"
+import {UsageBurst} from './UsageBurst'
 import {Input} from "./components/ui/input"
 import {useEffect,useRef,useState} from 'react'
 import {GoogleSignIn,type Vendor} from './GoogleSignIn'
@@ -42,10 +43,26 @@ function Approval({deal,done}:{deal:Deal;done:(s:StripeState)=>void}){
 }
 function Billing({deal}:{deal:Deal}){
  const stripe=deal.stripe!, [status,setStatus]=useState(stripe.invoice_status),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[email,setEmail]=useState('')
+ useEffect(()=>{
+   if(status==='paid')return
+   let stopped=false
+   let timer:ReturnType<typeof setTimeout>
+   async function poll(){
+     try {
+       if(!document.hidden){
+         const r=await api<{status:string}>('/api/deal/'+deal.deal_id+'/payment-status')
+         if(!stopped && r.status)setStatus(r.status)
+       }
+     }catch{/* The next poll retries temporary connection failures. */}
+     if(!stopped)timer=setTimeout(poll,5000)
+   }
+   timer=setTimeout(poll,5000)
+   return ()=>{stopped=true;clearTimeout(timer)}
+ },[deal.deal_id,status])
  async function run(action:()=>Promise<string>){setBusy(true);try{setMessage(await action())}catch(e){setMessage(String(e))}finally{setBusy(false)}}
  return <section className="panel"><h2>Invoice <span className="tag">{status}</span></h2><p>{stripe.setup_invoice_id}</p><div className="actions"><a className="primary" href={stripe.hosted_invoice_url} target="_blank" rel="noreferrer">Open invoice ↗</a><a href={stripe.portal_url}>Client portal</a>
  <button disabled={busy} onClick={()=>run(async()=>{const r=await api<{status:string}>('/api/deal/'+deal.deal_id+'/billing');setStatus(r.status);return 'Invoice status refreshed.'})}>Refresh status</button>
- <button disabled={busy} onClick={()=>run(async()=>{const r=await api<{expected_charge_usd:string;preview:{total_usd:string|null;credits_expected_usd:string|null}}>('/api/simulate-usage',{deal_id:deal.deal_id,event_id:crypto.randomUUID().replaceAll('-','')});return '500 events recorded · estimated charge '+usd(r.expected_charge_usd)+' · upcoming invoice '+(r.preview.total_usd==null?'pending':usd(r.preview.total_usd))+' · projected credits '+(r.preview.credits_expected_usd==null?'pending':usd(r.preview.credits_expected_usd))})}>Simulate +500 events</button></div>
+ </div><UsageBurst dealId={deal.deal_id}/>
  <form onSubmit={e=>{e.preventDefault();run(async()=>{const r=await api<{sent:boolean;mode:string;text?:string;recipient:string}>('/api/send-invoice-email',{deal_id:deal.deal_id,recipient:email});if(r.mode==='resend')return `Invoice email queued for delivery to ${r.recipient}.`;return r.sent?'Invoice email sent.':'Email preview\n'+r.text})}}><label>Invoice recipient<Input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><button disabled={busy}>Send invoice email</button></form><p role="status">{message}</p></section>
 }
 function App(){
