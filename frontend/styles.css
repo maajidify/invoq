@@ -103,6 +103,13 @@ small,cite { color: var(--secondary); }
 .intake h2,.panel h2 { font-size: 1.16rem; font-weight: 600; }
 .drop { width: 100%; display: flex; align-items: center; gap: 1rem; text-align: left; padding: 1.15rem; margin: 1.2rem 0 .6rem; border-style: dashed; background: #f2f4e9; }
 .drop.drag,.drop:hover { background: #e4ebdd; }
+.parse-status { display: flex; align-items: flex-start; gap: .9rem; margin-top: 1.2rem; padding: 1.15rem; border: 1px solid var(--rule); border-radius: .45rem; background: #f2f4e9; }
+.parse-status strong { display: block; overflow-wrap: anywhere; font-size: 1rem; }
+.parse-status p { margin-top: .35rem; color: var(--secondary); font-size: .9rem; }
+.parse-spinner { flex: 0 0 auto; width: 1.4rem; height: 1.4rem; margin-top: .1rem; border: 2px solid #c8d2bc; border-top-color: var(--ink); border-radius: 50%; animation: parse-turn .95s linear infinite; }
+@keyframes parse-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .parse-spinner { animation: none; } }
+.intake-error { margin-top: .65rem; }
 .fileicon { font: .72rem ui-monospace,monospace; border: 1px solid #aabca9; border-radius: 3px; padding: .72rem .4rem; }
 .drop small { display: block; }
 .arrow { margin-left: auto; }

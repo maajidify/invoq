@@ -10,17 +10,31 @@ import {ProductStory} from './ProductStory'
 import {createRoot} from 'react-dom/client'
 import {api,usd,type Deal,type Evidence,type StripeState} from './api'
 
-function Upload({open,busy,vendor,onLogout}:{open:(file?:File)=>void;busy:boolean;vendor:Vendor|null;onLogout:()=>void}){
+type IntakeRequest = {kind:'upload'|'sample'; name:string}
+
+function Upload({open,busy,pending,error,vendor,onLogout}:{
+ open:(file?:File)=>void; busy:boolean; pending:IntakeRequest|null; error:string; vendor:Vendor|null; onLogout:()=>void
+}){
  const input=useRef<HTMLInputElement>(null)
  const [drag,setDrag]=useState(false)
  return <section className="intro"><header className="mast" id="top"><a href="/" className="wordmark">Invoq</a><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#example">Calculator</a>{vendor?<button onClick={onLogout}>Sign out</button>:<a className="nav-login" href="/sign-in">Sign in ↗</a>}</nav></header>
  <div className={vendor?"hero":"hero welcome"}><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Turn a signed agreement into a Stripe billing schedule. Review every charge against the clause it came from.</p>{!vendor&&<div className="hero-actions"><a href="/sign-in" className="primary get-started">Get started <span aria-hidden="true">→</span></a><a href="#sample">View sample</a></div>}<div className="hero-demo"><DemoPlayer/></div></div>
  {!vendor&&<img className="press-art" src={pressArt} width="1100" height="733" alt="" fetchPriority="high"/>}
- {vendor&&<div className="intake"><h2>Start with a contract</h2>
+ {vendor&&<div className="intake"><h2>{pending ? 'Preparing your review' : 'Start with a contract'}</h2>
+ <div role="status" aria-atomic="true">
+   {pending && <div className="parse-status">
+     <span className="parse-spinner" aria-hidden="true"/>
+     <div><strong>{pending.name}</strong><p>{pending.kind==='upload'
+       ? 'Extracting billing terms with AI and checking them against the PDF.'
+       : 'Checking the sample terms against the agreement.'}</p></div>
+   </div>}
+ </div>
+ {!pending && <>
  <button className={'drop '+(drag?'drag':'')} disabled={busy} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!busy&&e.dataTransfer.files[0])open(e.dataTransfer.files[0])}}>
- <span className="fileicon" aria-hidden="true">PDF</span><span><strong>{busy?'Reading contract…':'Upload a contract'}</strong><small>Drop a PDF here · up to 20 MB</small></span><span className="arrow">↗</span></button>
+ <span className="fileicon" aria-hidden="true">PDF</span><span><strong>{busy?'Opening saved contract…':'Upload a contract'}</strong><small>Drop a PDF here · up to 20 MB</small></span><span className="arrow">↗</span></button>
  <input ref={input} hidden type="file" accept=".pdf,application/pdf" onChange={e=>{const file=e.target.files?.[0];if(file)open(file);e.target.value=''}}/>
- <button className="quiet" disabled={busy} onClick={()=>open()}>Review sample agreement →</button></div>}</div>
+ <button className="quiet" disabled={busy} onClick={()=>open()}>Review sample agreement →</button></>}
+ {error&&<p role="alert" className="intake-error">{error}</p>}</div>}</div>
  <SampleAgreement/><ProductStory/></section>
 }
 
@@ -68,6 +82,7 @@ function Billing({deal}:{deal:Deal}){
 }
 function App(){
  const [deal,setDeal]=useState<Deal|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[tab,setTab]=useState('Terms')
+ const [pending,setPending]=useState<IntakeRequest|null>(null)
  const [googleEnabled,setGoogleEnabled]=useState(false)
  const signInPage=location.pathname==='/sign-in'
  const dealId=new URLSearchParams(location.search).get('deal')
@@ -88,10 +103,27 @@ function App(){
    try{await api('/api/auth/sign-out',{});location.replace('/')}catch(e){setError(String(e))}
  }
  useEffect(()=>{if(!vendor||signInPage)return;let active=true;const id=new URLSearchParams(location.search).get('deal');if(id){setBusy(true);api<Deal>('/api/deal/'+encodeURIComponent(id)).then(d=>{if(active)setDeal(d)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setBusy(false)})}return ()=>{active=false}},[vendor])
- async function open(file?:File){setError('');if(file&&file.size>20*1024*1024){setError('Choose a PDF smaller than 20 MB.');return}setBusy(true);try{const f=new FormData();file?f.append('pdf_file',file):f.append('sample_id','sample-a');const d=await api<Deal>('/api/parse-contract',f);setDeal(d);setTab('Terms');history.replaceState(null,'','?deal='+encodeURIComponent(d.deal_id))}catch(e){setError(String(e))}finally{setBusy(false)}}
+ async function open(file?:File){
+   if(busy)return
+   setError('')
+   if(file && file.size>20*1024*1024){setError('Choose a PDF smaller than 20 MB.');return}
+   const form=new FormData()
+   if(file)form.append('pdf_file',file)
+   else form.append('sample_id','sample-a')
+   setPending(file ? {kind:'upload',name:file.name} : {kind:'sample',name:'Sample agreement'})
+   setBusy(true)
+   try {
+     const result=await api<Deal>('/api/parse-contract',form)
+     setDeal(result)
+     setTab('Terms')
+     history.replaceState(null,'','?deal='+encodeURIComponent(result.deal_id))
+     window.scrollTo(0,0)
+   } catch(e){setError(e instanceof Error ? e.message : String(e))}
+   finally {setPending(null);setBusy(false)}
+ }
  if(signInPage)return <main className="sign-in-page"><header className="mast"><a className="wordmark" href="/">Invoq</a><a className="back-home" href="/">← Home</a></header>
  <GoogleSignIn enabled={googleEnabled} checking={checking}/>{error&&<p role="alert">{error}</p>}</main>
- if(!deal)return <main className="landing"><Upload open={open} busy={busy} vendor={vendor} onLogout={logout}/>{error&&<p role="alert">{error}</p>}</main>
+ if(!deal)return <main className="landing"><Upload open={open} busy={busy} pending={pending} error={error} vendor={vendor} onLogout={logout}/>{!vendor&&error&&<p role="alert">{error}</p>}</main>
  const failed=deal.audit.filter(x=>x.status==='fail'),complete=deal.status==='provisioned'&&!!deal.stripe
  return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><nav><DemoPlayer/><a href="/">New contract ↗</a><button onClick={logout}>Sign out</button></nav></header>{error&&<p role="alert">{error}</p>}<div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>
  <div className="columns"><div><nav aria-label="Contract views">{['Terms','Verification'].map(t=><button aria-pressed={t===tab} key={t} onClick={()=>setTab(t)}>{t}</button>)}</nav>{tab==='Terms'?<Terms deal={deal}/>:<section className="panel"><h2>Verification</h2>{[...failed,...deal.audit.filter(x=>x.status==='pass')].map((x,i)=><p key={i}><strong>{x.status==='pass'?'Passed':'Failed'}</strong> · {x.message}</p>)}</section>}</div>
