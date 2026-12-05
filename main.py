@@ -21,13 +21,15 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from auth import router as auth_router, vendor_id
+
 import pdfplumber
 import psycopg
 from psycopg.rows import dict_row
 import pycountry
 import stripe
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fpdf import FPDF
 from groq import Groq
@@ -240,6 +242,9 @@ def init_db() -> None:
             source_sha256 TEXT NOT NULL, page_count INTEGER NOT NULL, spec_json TEXT NOT NULL,
             audit_json TEXT NOT NULL, pages_json TEXT NOT NULL, created_at TEXT NOT NULL,
             approved_at TEXT, stripe_json TEXT
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS deal_owners (
+            deal_id TEXT PRIMARY KEY REFERENCES deals(deal_id), user_id TEXT NOT NULL
         )""")
 
 
@@ -500,17 +505,23 @@ def extract_contract_spec(canonical: str) -> DealSpec:
         raise HTTPException(502, detail={"code": "extraction_provider_error", "message": "The contract extraction service could not complete this request. Check the extraction model and API configuration."})
 
 
-def save_record(record: ParseRecord) -> None:
+def save_record(record: ParseRecord, user_id: str) -> None:
     with db_connect() as conn:
         execute_params(conn, """INSERT INTO deals(deal_id,status,source_name,source_sha256,page_count,spec_json,audit_json,pages_json,created_at)
             VALUES(?,?,?,?,?,?,?,?,?)""", (record.deal_id, record.status, record.source_name, record.source_sha256,
             record.page_count, record.spec.model_dump_json(), json.dumps([c.model_dump() for c in record.audit]),
             json.dumps([p.model_dump() for p in record.pages]), record.created_at))
+        execute_params(conn, "INSERT INTO deal_owners(deal_id,user_id) VALUES(?,?)", (record.deal_id, user_id))
 
 
-def load_record(deal_id: str) -> dict | None:
+def load_record(deal_id: str, *, user_id: str | None = None) -> dict | None:
     with db_connect() as conn:
-        row = execute_params(conn, "SELECT * FROM deals WHERE deal_id=?", (deal_id,)).fetchone()
+        query = "SELECT * FROM deals WHERE deal_id=?"
+        params = [deal_id]
+        if user_id is not None:
+            query += " AND EXISTS (SELECT 1 FROM deal_owners o WHERE o.deal_id=deals.deal_id AND o.user_id=?)"
+            params.append(user_id)
+        row = execute_params(conn, query, tuple(params)).fetchone()
     if not row:
         return None
     result = dict(row)
@@ -744,6 +755,9 @@ def make_sample_pdf() -> bytes:
 app = FastAPI(title="Invoq API", version="0.1.0", docs_url="/api/docs", redoc_url=None)
 
 
+app.include_router(auth_router)
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
@@ -751,6 +765,10 @@ def startup() -> None:
 
 @app.middleware("http")
 async def security_headers(request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/"):
+        # A custom header requires a CORS preflight from a different origin.
+        if request.headers.get("X-Invoq-Request") != "1":
+            return JSONResponse({"error": {"message": "Use the Invoq workspace to submit this request."}}, status_code=403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -777,7 +795,7 @@ def sample_pdf(sample_id: str):
 
 
 @app.post("/api/parse-contract")
-async def parse_contract(pdf_file: UploadFile | None = File(default=None), sample_id: str | None = Form(default=None)):
+async def parse_contract(user_id: str = Depends(vendor_id), pdf_file: UploadFile | None = File(default=None), sample_id: str | None = Form(default=None)):
     if bool(pdf_file) == bool(sample_id):
         raise HTTPException(400, detail={"code": "provide_one_source", "message": "Provide one PDF upload or a supported sample ID."})
     source_name = "invoq-sample-contract.pdf"
@@ -806,13 +824,13 @@ async def parse_contract(pdf_file: UploadFile | None = File(default=None), sampl
     record = ParseRecord(deal_id=secrets.token_urlsafe(18), status=status, extraction_mode=extraction_mode, source_name=source_name,
                          source_sha256=hashlib.sha256(content).hexdigest(), page_count=len(pages), spec=spec,
                          audit=audit, pages=pages, created_at=now_iso())
-    await run_in_threadpool(save_record, record)
+    await run_in_threadpool(save_record, record, user_id)
     return record.model_dump(mode="json")
 
 
 @app.get("/api/deal/{deal_id}")
-def get_deal(deal_id: str):
-    record = load_record(deal_id)
+def get_deal(deal_id: str, user_id: str = Depends(vendor_id)):
+    record = load_record(deal_id, user_id=user_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     # The client receives page evidence only for contract review; no API key or raw PDF is retained.
@@ -820,9 +838,9 @@ def get_deal(deal_id: str):
 
 
 @app.post("/api/provision-stripe")
-def provision_stripe(request: ProvisionRequest):
+def provision_stripe(request: ProvisionRequest, user_id: str = Depends(vendor_id)):
     deal_id = request.deal_id
-    record = load_record(deal_id)
+    record = load_record(deal_id, user_id=user_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     if record["status"] not in {"awaiting_approval", "approved", "provisioning_failed"} or any(c["status"] != "pass" for c in record["audit"]):
@@ -836,8 +854,8 @@ def provision_stripe(request: ProvisionRequest):
 
 
 @app.post("/api/simulate-usage")
-def simulate_usage(request: UsageRequest):
-    record = load_record(request.deal_id)
+def simulate_usage(request: UsageRequest, user_id: str = Depends(vendor_id)):
+    record = load_record(request.deal_id, user_id=user_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     if record["status"] != "provisioned":
@@ -846,8 +864,8 @@ def simulate_usage(request: UsageRequest):
 
 
 @app.get("/api/deal/{deal_id}/billing")
-def get_billing_status(deal_id: str):
-    record = load_record(deal_id)
+def get_billing_status(deal_id: str, user_id: str = Depends(vendor_id)):
+    record = load_record(deal_id, user_id=user_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     state = record.get("stripe") or {}
@@ -901,8 +919,8 @@ def invoice_email_content(record: dict) -> tuple[str, str]:
 
 
 @app.post("/api/send-invoice-email")
-def send_invoice_email(request: EmailRequest):
-    record = load_record(request.deal_id)
+def send_invoice_email(request: EmailRequest, user_id: str = Depends(vendor_id)):
+    record = load_record(request.deal_id, user_id=user_id)
     if record is None:
         raise HTTPException(404, detail={"code": "deal_not_found", "message": "No deal exists with that ID."})
     if record["status"] != "provisioned" or not (record.get("stripe") or {}).get("setup_invoice_id"):

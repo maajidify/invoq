@@ -1,20 +1,21 @@
 import {Button} from "./components/ui/button"
 import {Input} from "./components/ui/input"
 import {useEffect,useRef,useState} from 'react'
+import {AccountForm,type Vendor} from './AccountForm'
 import {ProductStory} from './ProductStory'
 import {createRoot} from 'react-dom/client'
 import {api,usd,type Deal,type Evidence,type StripeState} from './api'
 
-function Upload({open,busy}:{open:(file?:File)=>void;busy:boolean}){
+function Upload({open,busy,vendor,onSession,onLogout,checking}:{open:(file?:File)=>void;busy:boolean;vendor:Vendor|null;onSession:(v:Vendor)=>void;onLogout:()=>void;checking:boolean}){
  const input=useRef<HTMLInputElement>(null)
  const [drag,setDrag]=useState(false)
- return <section className="intro"><header className="mast" id="top"><span className="brand">Invoq</span><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#roadmap">Roadmap</a></nav></header>
+ return <section className="intro"><header className="mast" id="top"><span className="brand">Invoq</span><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#roadmap">Roadmap</a>{vendor&&<button onClick={onLogout}>Sign out</button>}</nav></header>
  <div className="hero"><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Contract billing for SaaS teams selling custom enterprise deals. Trace each price to the signed clause before you bill.</p></div>
- <div className="intake"><h2>Start with a contract</h2>
+ <div className="intake">{checking?<p role="status">Checking your session…</p>:!vendor?<AccountForm onSession={onSession}/>:<><h2>Start with a contract</h2>
  <button className={'drop '+(drag?'drag':'')} disabled={busy} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!busy&&e.dataTransfer.files[0])open(e.dataTransfer.files[0])}}>
  <span className="fileicon" aria-hidden="true">PDF</span><span><strong>{busy?'Reading contract…':'Upload a contract'}</strong><small>Drop a PDF here · up to 20 MB</small></span><span className="arrow">↗</span></button>
  <input ref={input} hidden type="file" accept=".pdf,application/pdf" onChange={e=>{const file=e.target.files?.[0];if(file)open(file);e.target.value=''}}/>
- <button className="quiet" disabled={busy} onClick={()=>open()}>Review sample agreement →</button></div></div>
+ <button className="quiet" disabled={busy} onClick={()=>open()}>Review sample agreement →</button></>}</div></div>
  <details className="specimen"><summary><span>Sample agreement</span><strong>Acme Robotics Inc.</strong></summary>
  <div className="excerpt"><div><small>§ 2.2 · Onboarding</small><b>$500.00</b><span>Upon execution</span></div><div><small>§ 2.3 · Ramp period</small><b>$300.00 <i>/ mo</i></b><span>First three months</span></div><div><small>§ 2.4 · Platform fee</small><b>$900.00 <i>/ mo</i></b><span>From month four</span></div></div><a href="/api/sample-pdf/sample-a" download>Download sample PDF ↓</a></details><ProductStory/></section>
 }
@@ -47,11 +48,21 @@ function Billing({deal}:{deal:Deal}){
 }
 function App(){
  const [deal,setDeal]=useState<Deal|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[tab,setTab]=useState('Terms')
- useEffect(()=>{const id=new URLSearchParams(location.search).get('deal');if(id){setBusy(true);api<Deal>('/api/deal/'+encodeURIComponent(id)).then(setDeal).catch(e=>setError(String(e))).finally(()=>setBusy(false))}},[])
+ const [vendor,setVendor]=useState<Vendor|null>(null),[checking,setChecking]=useState(true)
+ useEffect(()=>{
+   api<{user:Vendor|null}>('/api/auth/session').then(r=>setVendor(r.user)).catch(e=>setError(String(e))).finally(()=>setChecking(false))
+   const expired=()=>{setDeal(null);setVendor(null)}
+   window.addEventListener('invoq-session-expired',expired)
+   return ()=>window.removeEventListener('invoq-session-expired',expired)
+ },[])
+ async function logout(){
+   try{await api('/api/auth/sign-out',{});location.replace('/')}catch(e){setError(String(e))}
+ }
+ useEffect(()=>{if(!vendor)return;let active=true;const id=new URLSearchParams(location.search).get('deal');if(id){setBusy(true);api<Deal>('/api/deal/'+encodeURIComponent(id)).then(d=>{if(active)setDeal(d)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setBusy(false)})}return ()=>{active=false}},[vendor])
  async function open(file?:File){setError('');if(file&&file.size>20*1024*1024){setError('Choose a PDF smaller than 20 MB.');return}setBusy(true);try{const f=new FormData();file?f.append('pdf_file',file):f.append('sample_id','sample-a');const d=await api<Deal>('/api/parse-contract',f);setDeal(d);setTab('Terms');history.replaceState(null,'','?deal='+encodeURIComponent(d.deal_id))}catch(e){setError(String(e))}finally{setBusy(false)}}
- if(!deal)return <main className="landing"><Upload open={open} busy={busy}/>{error&&<p role="alert">{error}</p>}</main>
+ if(!deal)return <main className="landing"><Upload open={open} busy={busy} vendor={vendor} checking={checking} onSession={v=>{setError('');setVendor(v)}} onLogout={logout}/>{error&&<p role="alert">{error}</p>}</main>
  const failed=deal.audit.filter(x=>x.status==='fail'),complete=deal.status==='provisioned'&&!!deal.stripe
- return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><a href="/">New contract ↗</a></header><div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>
+ return <main className="workspace"><header><a className="wordmark" href="/">Invoq</a><nav><a href="/">New contract ↗</a><button onClick={logout}>Sign out</button></nav></header>{error&&<p role="alert">{error}</p>}<div className="heading"><div><small>Contract review</small><h1>{deal.spec.client.name}</h1><p>{deal.source_name} · {deal.page_count} pages · {deal.spec.client.country_iso2}</p></div><span className="tag">{complete?'Provisioned':failed.length?'Review required':'Awaiting approval'}</span></div>
  <div className="columns"><div><nav aria-label="Contract views">{['Terms','Verification'].map(t=><button aria-pressed={t===tab} key={t} onClick={()=>setTab(t)}>{t}</button>)}</nav>{tab==='Terms'?<Terms deal={deal}/>:<section className="panel"><h2>Verification</h2>{[...failed,...deal.audit.filter(x=>x.status==='pass')].map((x,i)=><p key={i}><strong>{x.status==='pass'?'Passed':'Failed'}</strong> · {x.message}</p>)}</section>}</div>
  <aside>{complete?<Billing deal={deal}/>:failed.length||deal.status==='blocked'?<section className="panel"><h2>Approval blocked</h2><p>{failed.length} verification checks require review.</p><button onClick={()=>setTab('Verification')}>Inspect checks</button></section>:<Approval deal={deal} done={stripe=>setDeal({...deal,stripe,status:'provisioned'})}/>}</aside></div></main>
 }

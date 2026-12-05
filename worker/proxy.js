@@ -22,6 +22,9 @@ export default {
     for (const name of ["accept", "content-type"]) {
       if (request.headers.has(name)) headers.set(name, request.headers.get(name));
     }
+    const session = request.headers.get("cookie")?.split(/;\s*/).find(cookie => cookie.startsWith("__Host-invoq_session="));
+    if (session) headers.set("cookie", session);
+    if (request.headers.get("X-Invoq-Request") === "1") headers.set("X-Invoq-Request", "1");
     try {
       const response = await fetch(target, {
         method: request.method, body: request.body, headers, redirect: "manual",

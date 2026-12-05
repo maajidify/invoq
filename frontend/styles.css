@@ -36,3 +36,9 @@
 .story h2,.pricing-example h2{font:400 clamp(2.6rem,5vw,4.3rem)/1.03 "Instrument Serif",Georgia,serif;letter-spacing:-.035em;margin:10px 0}.feature-list article{border-top:1px solid #c9d1c8;padding:18px 0}.feature-list h3{font-size:1.12rem;margin:0}.feature-list p,.pricing-example p{max-width:50ch;margin:.5em 0}
 .pricing-example{background:#eaf0e8;border-radius:16px;padding:clamp(20px,4vw,42px)}.calculator{background:#fff;border:1px solid #c7d2c6;border-radius:10px;padding:20px}.calculator label,.calculator dl div{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:.88rem}.calculator label+label{margin-top:18px}.calculator select{font:inherit;padding:5px;border-radius:4px}.calculator input{width:100%;accent-color:#375641}.calculator dl{margin:16px 0 0}.calculator dl div{padding:7px 0}.calculator dd{margin:0}.calculator dl div:last-child{border-top:1px solid #d1dad2;font-weight:600}.brand-foot{border-top:1px solid #c9d1c8;display:flex;align-items:center;justify-content:space-between;padding:18px 0}
 @media(max-width:700px){.story,.pricing-example{grid-template-columns:1fr;margin:36px 0;gap:16px}}
+
+.account-form{display:grid;gap:.85rem;text-align:left}
+.account-form h2{margin:0}
+.account-form label{display:grid;gap:.35rem;font-size:.85rem}
+.account-form .quiet{margin:0;justify-self:start;padding:.2rem 0}
+.account-form [role=alert]{margin:0;color:#873524}

@@ -10,9 +10,10 @@ export type Deal = {
 }
 export async function api<T>(path:string,body?:FormData|object):Promise<T>{
  const form=body instanceof FormData
- const response=await fetch(path,{method:body?'POST':'GET',headers:body&&!form?{'Content-Type':'application/json'}:undefined,body:form?body:body?JSON.stringify(body):undefined})
+ const response=await fetch(path,{method:body?'POST':'GET',headers:body?{'X-Invoq-Request':'1',...(!form?{'Content-Type':'application/json'}:{})}:undefined,body:form?body:body?JSON.stringify(body):undefined})
  const data=await response.json()
  if(!response.ok){
+  if(response.status===401&&!path.startsWith('/api/auth/')) window.dispatchEvent(new Event('invoq-session-expired'))
   const e=data.error??data.detail
   throw new Error([e?.message??'Request failed',...(e?.issues??[]).map((i:{field:string;reason:string})=>i.field+' — '+i.reason)].join(' · '))
  }

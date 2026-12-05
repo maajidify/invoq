@@ -65,7 +65,7 @@ cp .env.example .env
 uv run uvicorn main:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Set `NEON_AUTH_BASE_URL` to your branch’s Managed Better Auth URL, then create a vendor account or sign in. Choose a PDF or load the built-in sample. The sample uses a known extraction and works without provider keys; uploaded contracts require `FIREWORKS_API_KEY` or `GROQ_API_KEY`.
 
 Set `STRIPE_SECRET_KEY` to a **test-mode** key to enable provisioning, usage simulation, and live invoice status. Never use a live-mode key with this demo. Visit `/api/docs` for the interactive API reference and `/healthz` for service status.
 
@@ -91,6 +91,12 @@ Copy `.env.example` to `.env`; keep `.env` out of Git.
 | `DATABASE_PATH` | Persistence | Defaults to `./invoq.db` (SQLite). |
 | `BASE_URL` | Public portal links | Set this to the deployed HTTPS origin. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional; without SMTP, the app returns an email preview. |
+
+## Vendor access
+
+Neon Managed Better Auth handles email and password sign-in. Configure the branch’s auth URL as `NEON_AUTH_BASE_URL` on Render and add the public HTTPS origin to Neon’s trusted domains. For local development, trust the local origin and set `BASE_URL` to that same origin. Vendor API requests use an HTTP-only session cookie. Send `X-Invoq-Request: 1` on API POST requests.
+
+Every new deal belongs to the account that parsed it. Historical deals have no recorded owner and need an explicit ownership assignment for vendor access. Existing tokenized client portal URLs remain usable.
 
 ## API
 
