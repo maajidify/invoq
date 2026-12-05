@@ -783,9 +783,15 @@ def index():
     return FileResponse(ROOT / "index.html")
 
 
+def invoice_email_mode() -> str:
+    if os.getenv("RESEND_API_KEY"):
+        return "resend"
+    return "smtp" if os.getenv("SMTP_HOST") else "preview"
+
+
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "fireworks_configured": bool(os.getenv("FIREWORKS_API_KEY")), "groq_configured": bool(os.getenv("GROQ_API_KEY")), "stripe_configured": bool(os.getenv("STRIPE_SECRET_KEY"))}
+    return {"status": "ok", "invoice_email_mode": invoice_email_mode(), "fireworks_configured": bool(os.getenv("FIREWORKS_API_KEY")), "groq_configured": bool(os.getenv("GROQ_API_KEY")), "stripe_configured": bool(os.getenv("STRIPE_SECRET_KEY"))}
 
 
 @app.get("/api/sample-pdf/{sample_id}")
@@ -894,7 +900,7 @@ class EmailRequest(StrictModel):
     @field_validator("recipient")
     @classmethod
     def validate_recipient(cls, value: str) -> str:
-        if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", value):
+        if not re.fullmatch(r"[^\s@<>,;:]+@[^\s@<>,;:]+\.[^\s@<>,;:]+", value):
             raise ValueError("Enter a valid recipient email address.")
         return value
 
@@ -906,17 +912,23 @@ def invoice_email_content(record: dict) -> tuple[str, str]:
     portal_url = state.get("portal_url") or f"{base_url}/portal/{state.get('portal_token', '')}"
     invoice_url = state.get("hosted_invoice_url") or ""
     fee_total = sum((fee.amount_usd for fee in spec.one_time_fees), Decimal("0"))
+    citations = [
+        f"{fee.label} ({fee.clause_id}, page {fee.page}): {fee.verbatim_quote}"
+        for fee in spec.one_time_fees
+    ]
+    citations_html = "".join(f"<li>{html.escape(line)}</li>" for line in citations)
     safe_name = html.escape(spec.client.name)
     invoice_link = f'<p><a href="{html.escape(invoice_url, quote=True)}">View and pay the Stripe invoice</a></p>' if invoice_url else ""
     html_body = f"""<div style="font-family:Arial,sans-serif;color:#211d31;max-width:560px;margin:auto">
       <p style="color:#6953d7;font-weight:bold;letter-spacing:.12em">INVOQ · BILLING</p>
       <h1 style="font-size:24px">Invoice for {safe_name}</h1>
       <p>Your contract setup invoice is ready. Amount due: <strong>${fee_total:.2f} USD</strong>, due in {spec.client.payment_terms_days} days.</p>
+      <ul>{citations_html}</ul>
       {invoice_link}<p><a href="{html.escape(portal_url, quote=True)}">Open your live billing portal</a></p>
       <p style="color:#777">The invoice and billing terms reflect the contract clauses reviewed by the vendor.</p>
     </div>"""
     text_body = f"Invoice for {spec.client.name}\nAmount due: ${fee_total:.2f} USD\nDue in {spec.client.payment_terms_days} days\nInvoice: {invoice_url}\nBilling portal: {portal_url}\n"
-    return html_body, text_body
+    return html_body, text_body + "\n".join(citations)
 
 
 @app.post("/api/send-invoice-email")
@@ -927,11 +939,36 @@ def send_invoice_email(request: EmailRequest, user_id: str = Depends(vendor_id))
     if record["status"] != "provisioned" or not (record.get("stripe") or {}).get("setup_invoice_id"):
         raise HTTPException(409, detail={"code": "invoice_not_ready", "message": "Provision and finalize the setup invoice before sending it."})
     html_body, text_body = invoice_email_content(record)
-    if not os.getenv("SMTP_HOST"):
-        return {"sent": False, "mode": "preview", "recipient": request.recipient, "subject": "Your Invoq contract invoice", "html": html_body, "text": text_body}
+    subject = "Your Invoq contract invoice"
+    mode = invoice_email_mode()
+    if mode == "resend":
+        payload = {
+            "from": os.getenv("RESEND_FROM") or "Invoq Billing <billing@invoq.golnk.in>",
+            "to": [request.recipient],
+            "subject": subject,
+            "html": html_body,
+            "text": text_body,
+        }
+        digest = hashlib.sha256(json.dumps([record["stripe"]["setup_invoice_id"], payload], sort_keys=True).encode()).hexdigest()
+        try:
+            response = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}", "Idempotency-Key": f"invoice/{digest}"},
+                json=payload,
+                timeout=12,
+            )
+            response.raise_for_status()
+            email_id = response.json()["id"]
+            if not isinstance(email_id, str) or not email_id:
+                raise ValueError("Missing email ID")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            raise HTTPException(502, detail={"code": "resend_unconfirmed", "message": "Resend did not confirm this email. Check the email log before retrying."}) from None
+        return {"sent": True, "mode": mode, "status": "queued", "email_id": email_id, "subject": subject, "recipient": request.recipient}
+    if mode == "preview":
+        return {"sent": False, "mode": "preview", "recipient": request.recipient, "subject": subject, "html": html_body, "text": text_body}
     try:
         message = EmailMessage()
-        message["Subject"] = "Your Invoq contract invoice"
+        message["Subject"] = subject
         message["From"] = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "billing@invoq.local"))
         message["To"] = request.recipient
         message.set_content(text_body)
@@ -968,6 +1005,11 @@ def client_portal(portal_token: str):
     except stripe.StripeError:
         pass
     spec = DealSpec.model_validate(record["spec"])
+    citations = [
+        f"{fee.label} ({fee.clause_id}, page {fee.page}): {fee.verbatim_quote}"
+        for fee in spec.one_time_fees
+    ]
+    citations_html = "".join(f"<li>{html.escape(line)}</li>" for line in citations)
     safe_name = html.escape(spec.client.name)
     safe_status = html.escape(str(state.get("invoice_status", "unknown")).upper())
     invoice_link = f'<a href="{html.escape(state["hosted_invoice_url"], quote=True)}">View Stripe invoice</a>' if state.get("hosted_invoice_url") else ""

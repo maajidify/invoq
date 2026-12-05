@@ -90,7 +90,14 @@ Copy `.env.example` to `.env`; keep `.env` out of Git.
 | `DATABASE_URL` | Hosted persistence | Pooled Neon PostgreSQL connection string with TLS. Local runs read the Neon CLI’s `.env.local`; deployment uses the Render environment. |
 | `DATABASE_PATH` | Persistence | Defaults to `./invoq.db` (SQLite). |
 | `BASE_URL` | Public portal links | Set this to the deployed HTTPS origin. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional; without SMTP, the app returns an email preview. |
+| `RESEND_API_KEY`, `RESEND_FROM` | Invoice email through Resend | The default sender is `Invoq Billing <billing@invoq.golnk.in>`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email delivery | Optional alternative when Resend is unconfigured. Without either provider the app shows a preview. |
+
+### Sending invoice emails from the deployed app
+
+Add `invoq.golnk.in` in Resend and publish the DNS records Resend provides in Cloudflare. Once Resend verifies the domain, create a sending-only key scoped to it and save the key as `RESEND_API_KEY` on the Render service `invoq-api`. Apply the environment change. Check `/healthz` for `invoice_email_mode` set to `resend`. This field reports the configured transport. The Resend email log shows delivery outcomes.
+
+In the provisioned deal, enter a recipient and select **Send invoice email**. The message includes the cited setup fees, hosted Stripe invoice and client portal link. Resend deduplicates identical invoice email requests for 24 hours.
 
 ## Vendor access
 
@@ -110,7 +117,7 @@ Every new deal belongs to the account that parsed it. Historical deals have no r
 | `POST /api/provision-stripe` | Recheck the saved audit and provision after approval. |
 | `POST /api/simulate-usage` | Send an idempotent 500-event meter update and request an upcoming invoice preview. |
 | `GET /api/deal/{deal_id}/billing` | Refresh the Stripe setup invoice’s status. |
-| `POST /api/send-invoice-email` | Send through configured SMTP or return an email preview. |
+| `POST /api/send-invoice-email` | Send a clause-cited email through Resend or SMTP, or return a preview. |
 | `GET /portal/{token}` | Open the client’s read-only invoice status page. |
 | `GET /healthz` | Check service availability and provider configuration flags. |
 
