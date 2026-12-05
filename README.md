@@ -1,10 +1,41 @@
+<div align="center">
+
 # Invoq
 
-Invoq turns a signed enterprise contract into a Stripe billing schedule. A finance team can upload a PDF, trace each proposed charge back to its clause, and approve the setup once. Stripe then has the prices, schedule, meter, credits and invoice it needs to bill the customer.
+**Turn a signed contract into a Stripe billing schedule you can trace back to the page.**
 
-Built for Indian SaaS and services teams selling in USD to international buyers. Invoq was built for **Track 1 · Usage-Based — “Contracts that bill themselves”** at the Stripe × The Product Folks *Make it Count* buildathon. The public app uses Stripe sandbox payments.
+[Open the live app](https://invoq.golnk.in/) · [Explore the sample](https://invoq.golnk.in/#sample) · [Download its PDF](https://invoq.golnk.in/api/sample-pdf/sample-a)
 
-[Open Invoq](https://invoq.golnk.in/) · [Download the sample contract](https://invoq.golnk.in/api/sample-pdf/sample-a) · [Browse the API](https://invoq.golnk.in/api/docs) · [Check service health](https://invoq.golnk.in/healthz)
+<!-- readme-gen:start:badges -->
+![Stripe sandbox](https://img.shields.io/badge/Stripe-sandbox-635BFF?style=flat-square&logo=stripe&logoColor=white)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-306998?style=flat-square&logo=python&logoColor=white)
+<!-- readme-gen:end:badges -->
+
+</div>
+
+When a contract moves from $300 to $900 a month, finance needs to know **when the price changes and which clause authorizes it**. Invoq reads the PDF, checks the proposed terms against their source, and lets a vendor approve the Stripe setup. It handles one-time fees, ramp pricing, graduated usage and promotional credits for Indian SaaS and services teams billing overseas customers in USD.
+
+[![Invoq’s public sample showing the $300 ramp subscription beside Section 2.3 on page 1, which limits the rate to the first three months.](docs/images/sample-agreement.png)](https://invoq.golnk.in/#sample)
+
+Built for the Stripe × The Product Folks *Make it Count* buildathon, Track 1 · Usage-Based, “Contracts that bill themselves.”
+
+[Architecture](#how-the-deployed-services-fit-together) · [Local setup](#run-locally) · [Deployment](#configure-and-deploy) · [API and troubleshooting](#api-and-troubleshooting)
+
+## Try the demo
+
+1. Open **Explore the sample** above and select **Ramp subscription**. The original clause appears beside the price. This preview is public.
+2. For the full flow, sign in with Google, select **Review sample agreement**, review the checks, and choose **Approve & provision** with test buyer details. Open the hosted setup invoice to try a sandbox payment.
+3. In the vendor workspace, choose **Simulate 2,000 events** once. Use **Refresh summary & preview** to watch Stripe count the usage and calculate the projected credit.
+
+## What the sandbox rehearsal verified
+
+| Check | Observed result |
+| --- | --- |
+| Declined payment, then successful payment | Stripe delivered signed `invoice.payment_failed` and `invoice.paid` events through the public Cloudflare endpoint. Invoq showed the failure, then the public client portal showed **PAID**. The rehearsal initiated both attempts through the Stripe sandbox API. |
+| Two events on a sum meter | The sample sent 1,200 and 800 raw events with distinct identifiers. At 100 events per billable unit, Stripe counted **12 + 8 = 20 units**. The minute summary initially showed zero while Stripe processed the events. |
+| Usage and credit reconciliation | The upcoming invoice showed **$1.00** in usage, **$1.00** in projected billing credit and a **$300.00** total for the ramp month. The preview covers the billing period. A finalized usage invoice establishes the actual credit consumed. |
+
+To rehearse the browser payment flow, open the hosted **setup** invoice. Use Stripe’s declined test card `4000 0000 0000 0002`, then `4242 4242 4242 4242` with a future expiry and a three-digit CVC. Watch the vendor invoice badge and the event deliveries in Stripe Workbench. To demonstrate metering, send one burst and refresh until the summary catches up. The interface shows both event identifiers and the invoice preview ID.
 
 ## Follow one contract through billing
 
@@ -23,18 +54,9 @@ The sample agreement is for Acme Robotics. It shows why a single monthly price w
 4. **Send the buyer their invoice.** The email leads with the setup invoice, remaining balance and payment action when available. It lists setup charges, the subscription schedule, usage tiers, credits and contract excerpts. HTML and plain-text versions include the hosted Stripe invoice and a tokenized client portal. A paid invoice shows the amount paid. Resend accepts the message for delivery, and its email log records the outcome.
 5. **Follow the payment and usage.** The client portal shows the setup amount, terms and invoice status. The vendor workspace follows payment notifications and has separate controls to **Simulate 2,000 events** and **Refresh summary & preview**. Refreshing reads Stripe without submitting another event.
 
-## What the sandbox rehearsal verified
-
-| Check | Observed result |
-| --- | --- |
-| Declined payment, then successful payment | Stripe delivered signed `invoice.payment_failed` and `invoice.paid` events through the public Cloudflare endpoint. Invoq showed the failure, then the public client portal showed **PAID**. The rehearsal initiated both attempts through the Stripe sandbox API. |
-| Two events on a sum meter | The sample sent 1,200 and 800 raw events with distinct identifiers. At 100 events per billable unit, Stripe counted **12 + 8 = 20 units**. The minute summary initially showed zero while Stripe processed the events. |
-| Usage and credit reconciliation | The upcoming invoice showed **$1.00** in usage, **$1.00** in projected billing credit and a **$300.00** total for the ramp month. The preview covers the billing period. A finalized usage invoice establishes the actual credit consumed. |
-
-To rehearse the browser payment flow, open the hosted **setup** invoice. Use Stripe’s declined test card `4000 0000 0000 0002`, then `4242 4242 4242 4242` with a future expiry and a three-digit CVC. Watch the vendor invoice badge and the event deliveries in Stripe Workbench. To demonstrate metering, send one burst and refresh until the summary catches up. The interface shows both event identifiers and the invoice preview ID.
-
 ## How the deployed services fit together
 
+<!-- readme-gen:start:architecture -->
 ```mermaid
 flowchart LR
     Vendor[Vendor browser] --> Edge[Cloudflare Worker and UI assets]
@@ -49,6 +71,7 @@ flowchart LR
     Resend --> Buyer
     Buyer -->|Hosted invoice payment| Stripe
 ```
+<!-- readme-gen:end:architecture -->
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
@@ -123,3 +146,5 @@ Vendor routes require a signed-in owner. Browser POST requests use `X-Invoq-Requ
 - **Usage was accepted but the preview still shows zero.** Use **Refresh summary & preview**. The meter summary covers one UTC minute and the preview covers the billing period. Stripe can update them at different times.
 - **Stripe shows a payment but the workspace hasn’t updated.** Check the delivery in Stripe Workbench, the endpoint’s signing secret on Render and `stripe_webhook_configured` on `/healthz`. A replay of the same recorded event returns `duplicate_ignored`.
 - **Invoice email shows a preview.** Check `invoice_email_mode` on `/healthz`. For Resend, verify the sending domain and apply the API key on Render before retrying.
+
+[Interactive API reference](https://invoq.golnk.in/api/docs) · [Live service health](https://invoq.golnk.in/healthz)
