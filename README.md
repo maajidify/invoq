@@ -4,7 +4,7 @@
 
 **Turn a signed contract into a Stripe billing schedule you can trace back to the page.**
 
-[Open the live app](https://invoq.golnk.in/) · [Explore the sample](https://invoq.golnk.in/#sample) · [Download its PDF](https://invoq.golnk.in/api/sample-pdf/sample-a)
+[Open the live app](https://invoq.golnk.in/) · [Watch the 40-second demo](https://invoq.golnk.in/media/invoq-demo.mp4) · [Explore the sample](https://invoq.golnk.in/#sample) · [Download its PDF](https://invoq.golnk.in/api/sample-pdf/sample-a)
 
 <!-- readme-gen:start:badges -->
 ![Stripe sandbox](https://img.shields.io/badge/Stripe-sandbox-635BFF?style=flat-square&logo=stripe&logoColor=white)
@@ -19,7 +19,7 @@ When a contract moves from $300 to $900 a month, finance needs to know **when th
 
 Built for the Stripe × The Product Folks *Make it Count* buildathon, Track 1 · Usage-Based, “Contracts that bill themselves.”
 
-[Architecture](#how-the-deployed-services-fit-together) · [Local setup](#run-locally) · [Deployment](#configure-and-deploy) · [API and troubleshooting](#api-and-troubleshooting)
+[One-page project brief](docs/invoq-project-brief.pdf) · [Architecture](#how-the-deployed-services-fit-together) · [Local setup](#run-locally) · [Deployment](#configure-and-deploy) · [API and troubleshooting](#api-and-troubleshooting)
 
 ## Try the demo
 
@@ -107,6 +107,8 @@ npm run build
 ```
 
 Run the backend suite with `uv run python -m unittest discover -s tests`. It covers Google sign-in, ownership, email formatting and retries, signature verification, duplicate and out-of-order webhooks, and recovery after a partially submitted usage burst. The tests use isolated fixtures and mocked provider calls.
+
+To rebuild the launch video, run `npm ci` and `npm run render` inside [promo-video](promo-video/). Remotion writes the 40-second MP4 to `out/invoq-demo.mp4`. The homepage serves the published copy from [media](media/invoq-demo.mp4).
 
 ## Configure and deploy
 
