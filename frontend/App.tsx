@@ -2,6 +2,8 @@ import {Button} from "./components/ui/button"
 import {Input} from "./components/ui/input"
 import {useEffect,useRef,useState} from 'react'
 import {GoogleSignIn,type Vendor} from './GoogleSignIn'
+import pressArt from './art/letterpress.webp'
+import {SampleAgreement} from './SampleAgreement'
 import {ProductStory} from './ProductStory'
 import {createRoot} from 'react-dom/client'
 import {api,usd,type Deal,type Evidence,type StripeState} from './api'
@@ -9,15 +11,15 @@ import {api,usd,type Deal,type Evidence,type StripeState} from './api'
 function Upload({open,busy,vendor,onLogout}:{open:(file?:File)=>void;busy:boolean;vendor:Vendor|null;onLogout:()=>void}){
  const input=useRef<HTMLInputElement>(null)
  const [drag,setDrag]=useState(false)
- return <section className="intro"><header className="mast" id="top"><span className="brand">Invoq</span><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#roadmap">Roadmap</a>{vendor&&<button onClick={onLogout}>Sign out</button>}</nav></header>
- <div className={vendor?"hero":"hero welcome"}><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Contract billing for SaaS teams selling custom enterprise deals. Trace each price to the signed clause before you bill.</p>{!vendor&&<a href="/sign-in" className="primary get-started">Get started <span aria-hidden="true">→</span></a>}</div>
+ return <section className="intro"><header className="mast" id="top"><a href="/" className="wordmark">Invoq</a><nav aria-label="Product navigation"><a href="#product">Product</a><a href="#example">Calculator</a>{vendor?<button onClick={onLogout}>Sign out</button>:<a className="nav-login" href="/sign-in">Sign in ↗</a>}</nav></header>
+ <div className={vendor?"hero":"hero welcome"}><div className="opening"><h1>From contract<br/>to <em>invoice.</em></h1><p>Turn a signed agreement into a Stripe billing schedule. Review every charge against the clause it came from.</p>{!vendor&&<div className="hero-actions"><a href="/sign-in" className="primary get-started">Get started <span aria-hidden="true">→</span></a><a href="#sample">View sample</a></div>}</div>
+ {!vendor&&<img className="press-art" src={pressArt} width="1100" height="733" alt="" fetchPriority="high"/>}
  {vendor&&<div className="intake"><h2>Start with a contract</h2>
  <button className={'drop '+(drag?'drag':'')} disabled={busy} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!busy&&e.dataTransfer.files[0])open(e.dataTransfer.files[0])}}>
  <span className="fileicon" aria-hidden="true">PDF</span><span><strong>{busy?'Reading contract…':'Upload a contract'}</strong><small>Drop a PDF here · up to 20 MB</small></span><span className="arrow">↗</span></button>
  <input ref={input} hidden type="file" accept=".pdf,application/pdf" onChange={e=>{const file=e.target.files?.[0];if(file)open(file);e.target.value=''}}/>
  <button className="quiet" disabled={busy} onClick={()=>open()}>Review sample agreement →</button></div>}</div>
- <details className="specimen"><summary><span>Sample agreement</span><strong>Acme Robotics Inc.</strong></summary>
- <div className="excerpt"><div><small>§ 2.2 · Onboarding</small><b>$500.00</b><span>Upon execution</span></div><div><small>§ 2.3 · Ramp period</small><b>$300.00 <i>/ mo</i></b><span>First three months</span></div><div><small>§ 2.4 · Platform fee</small><b>$900.00 <i>/ mo</i></b><span>From month four</span></div></div><a href="/api/sample-pdf/sample-a" download>Download sample PDF ↓</a></details><ProductStory/></section>
+ <SampleAgreement/><ProductStory/></section>
 }
 
 function Terms({deal}:{deal:Deal}){
@@ -69,7 +71,7 @@ function App(){
  }
  useEffect(()=>{if(!vendor||signInPage)return;let active=true;const id=new URLSearchParams(location.search).get('deal');if(id){setBusy(true);api<Deal>('/api/deal/'+encodeURIComponent(id)).then(d=>{if(active)setDeal(d)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setBusy(false)})}return ()=>{active=false}},[vendor])
  async function open(file?:File){setError('');if(file&&file.size>20*1024*1024){setError('Choose a PDF smaller than 20 MB.');return}setBusy(true);try{const f=new FormData();file?f.append('pdf_file',file):f.append('sample_id','sample-a');const d=await api<Deal>('/api/parse-contract',f);setDeal(d);setTab('Terms');history.replaceState(null,'','?deal='+encodeURIComponent(d.deal_id))}catch(e){setError(String(e))}finally{setBusy(false)}}
- if(signInPage)return <main className="sign-in-page"><a className="wordmark" href="/">Invoq</a>
+ if(signInPage)return <main className="sign-in-page"><header className="mast"><a className="wordmark" href="/">Invoq</a><a className="back-home" href="/">← Home</a></header>
  <GoogleSignIn enabled={googleEnabled} checking={checking}/>{error&&<p role="alert">{error}</p>}</main>
  if(!deal)return <main className="landing"><Upload open={open} busy={busy} vendor={vendor} onLogout={logout}/>{error&&<p role="alert">{error}</p>}</main>
  const failed=deal.audit.filter(x=>x.status==='fail'),complete=deal.status==='provisioned'&&!!deal.stripe

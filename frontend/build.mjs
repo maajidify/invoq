@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {build} from 'esbuild';
 import {readFileSync,writeFileSync} from 'node:fs';
-const result=await build({entryPoints:['frontend/App.tsx'],bundle:true,minify:true,write:false,format:'esm',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
+const result=await build({entryPoints:['frontend/App.tsx'],bundle:true,loader:{'.webp':'dataurl','.png':'dataurl'},minify:true,write:false,format:'esm',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
 const css=execFileSync('tailwindcss',['-i','frontend/styles.css','--minify'],{encoding:'utf8'});
 const template=readFileSync('frontend/page.html','utf8');
 const fonts = [
